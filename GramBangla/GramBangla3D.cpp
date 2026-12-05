@@ -56,7 +56,7 @@ GLuint flowerList[3][BUSH_VARIANTS];      // Display list: flowers [color type][
 
 float bushPositions[BUSHES_PER_SIDE * 2][5];  // x, z, variant, color type, scale
 int totalBushes = BUSHES_PER_SIDE * 2;
-float windSpeed = 3.0f;                       // Sway speed: higher = faster
+float windSpeed = 1.0f;                       // Sway speed: higher = faster
 float nightStart = 0.0f;                      // Time when night began (people then walk home)
 int heldBagHand = -1;                         // Which hand carries a shopping bag (-1 = none)
 GLuint headList[40] = {0};                    // Display lists of the faces
@@ -68,14 +68,18 @@ void buildBushLists();
 void buildTreeLists();
 void buildMountainList();
 void buildMustardLists();
+float scatter(int i, int k);
+extern float cameraX, cameraY, cameraZ;
 #define POSE_WALK 0
 #define POSE_STAND 1
 #define POSE_SIT 2
 #define POSE_HARVEST 3
 #define POSE_ARMS 4
 #define POSE_REST 5
+#define POSE_RUN 6
 float nightDim();
 bool umbrellaTime();
+extern bool noUmbrella;
 void drawLimb(float ax, float ay, float az, float bx, float by, float bz, float r1, float r2);
 void ball(float x, float y, float z, float r);
 void blob(float x, float y, float z, float sx, float sy, float sz);
@@ -86,6 +90,18 @@ void drawUmbrella(float hx, float hy, float topY, float hz, int color);
 void drawHuman(int type, int color, int pose, float phase, const float *armAngles);
 void drawFruit(float x, float y, float z, float sx, float sy, float sz, float red, float green, float blue);
 void drawLimb(float ax, float ay, float az, float bx, float by, float bz, float r1, float r2);
+// Functions of the realism upgrade (defined further below)
+struct Walk;
+void buildTreeListsNew();
+void buildFaceNew(bool woman, int tone, int style);
+void drawBananaTreeNew(float x, float z, float scale);
+void drawAnimalMarkings(int kind, int coat, const Walk &w, bool lying);
+void drawFowlMarkings(int kind, int coat, const Walk &w, bool sitting);
+void drawBirdsNew();
+void drawFireflies();
+void drawKidsPlay();
+void drawPalmTrees();
+void drawShopSigns();
 
 // --- Initialization Functions ---
 void initRain() {
@@ -500,8 +516,8 @@ void setWindowGlow(bool on) {
 // Fog: thick in winter, a light mist on late autumn mornings
 void setupFog() {
     float density = 0.0f;
-    if (season == 5) density = (timeOfDay == 0) ? 0.011f : 0.005f;
-    else if (season == 4 && timeOfDay == 0) density = 0.006f;
+    if (season == 5) density = (timeOfDay == 0) ? 0.0060f : 0.0035f;
+    else if (season == 4 && timeOfDay == 0) density = 0.004f;
 
     if (density > 0.0f && !topView) {
         float r, g, b;
@@ -778,6 +794,7 @@ void buildOneTree(GLuint list, int seed, float trunkH, float spread, float crown
 
 // Builds all tree shapes (rebuilt when season or time changes)
 void buildTreeLists() {
+    buildTreeListsNew(); return;
     if (mangoTreeList == 0) mangoTreeList = glGenLists(1);
     for (int i = 0; i < 3; i++)
         if (shadeTreeList[i] == 0) shadeTreeList[i] = glGenLists(1);
@@ -818,14 +835,14 @@ void drawFlowers() {
         glScalef(scale, scale, scale);
 
         // The whole bush sways around its base
-        glRotatef(swayF * 6.0f, 1, 0, 0);
-        glRotatef(swayS * 4.5f, 0, 0, 1);
+        glRotatef(swayF * 1.2f, 1, 0, 0);
+        glRotatef(swayS * 0.9f, 0, 0, 1);
         glCallList(foliageList[variant]);   // Draw the leaves
 
         // Flowers get an extra, faster sway on top of the bush movement
         glTranslatef(0, 1.2f, 0);
-        glRotatef(sin(timeVal * windSpeed * 3.0f + phase) * 4.0f, 1, 0, 0);
-        glRotatef(cos(timeVal * windSpeed * 2.6f + phase) * 3.0f, 0, 0, 1);
+        glRotatef(sin(timeVal * windSpeed * 3.0f + phase) * 0.8f, 1, 0, 0);
+        glRotatef(cos(timeVal * windSpeed * 2.6f + phase) * 0.6f, 0, 0, 1);
         glTranslatef(0, -1.2f, 0);
         glCallList(flowerList[type][variant]);   // Draw the flowers
 
@@ -836,10 +853,10 @@ void drawFlowers() {
 // ===== Winter mustard (shorisha) field: dense, uneven, swaying =====
 #define PLOTS 4
 const float plot[PLOTS][4] = {          // x1, x2, z1, z2
-    {-42.0f, -10.0f,  19.0f,  39.0f},
-    {-42.0f, -10.0f, -51.0f, -38.0f},
-    {-56.0f, -51.0f, -88.0f,  -4.0f},
-    {-56.0f, -51.0f,  10.0f,  88.0f}
+    {-40.0f, -20.0f,  22.0f,  35.0f},
+    {-40.0f, -22.0f, -48.0f, -40.0f},
+    {-56.0f, -51.0f, -68.0f, -52.0f},
+    {-56.0f, -51.0f,  24.0f,  42.0f}
 };
 
 // One little flower with four petals, lying almost flat
@@ -906,20 +923,21 @@ void drawMustardField() {
         glEnd();
         glLineWidth(1.0f);
 
-        int n = 0;
-        for (float x = x1 + 0.4f; x < x2; x += 0.72f) {
-            for (float z = z1 + 0.4f; z < z2; z += 0.72f) {
-                // Random-looking (but fixed) position, size and shape
-                float j1 = sinf(x * 12.9898f + z * 78.233f);
-                float j2 = sinf(x * 39.346f + z * 11.135f);
-                float size = 0.95f + 0.22f * j1 * j2;
-                float sway = sinf(timeVal * 5.0f + x * 0.35f + z * 0.25f) * 8.0f;
+        // Plants stand close together at uneven places, with different heights
+        int cols = (int)((x2 - x1) / 0.55f), rows = (int)((z2 - z1) / 0.55f);
+        for (int i = 0; i < cols; i++) {
+            for (int j = 0; j < rows; j++) {
+                int id = p * 10000 + i * 137 + j;
+                float x = x1 + (i + scatter(id, 6) * 1.3f - 0.15f) * 0.55f;
+                float z = z1 + (j + scatter(id, 7) * 1.3f - 0.15f) * 0.55f;
+                float size = 0.78f + 0.42f * scatter(id, 8);
+                float sway = sinf(timeVal * 2.0f + x * 0.35f + z * 0.25f) * 4.0f;
                 glPushMatrix();
-                glTranslatef(x + j1 * 0.3f, 0.05f, z + j2 * 0.3f);
+                glTranslatef(x, 0.05f, z);
                 glRotatef(sway, 0, 0, 1);
-                glRotatef(j1 * 180.0f, 0, 1, 0);
+                glRotatef(scatter(id, 9) * 360.0f, 0, 1, 0);
                 glScalef(size, size, size);
-                glCallList(mustardList[(n++ * 7 + p) % 4]);
+                glCallList(mustardList[(int)(scatter(id, 10) * 3.99f)]);
                 glPopMatrix();
             }
         }
@@ -927,57 +945,56 @@ void drawMustardField() {
     glEnable(GL_LIGHTING);
 }
 
-void drawWinterGrass()
-{
-    glLineWidth(1.0f);
-
-    glBegin(GL_LINES);
-
-    for (float x = FIELD_X_MIN; x <= FIELD_X_MAX; x += 0.7f)
-    {
-        for (float z = -90.0f; z <= 90.0f; z += 1.5f)
-        {
-            float variation = sin(x * 3.0f + z * 2.0f);
-
-            float height = 0.12f + fabs(variation) * 0.12f;
-
-            glColor3f(0.38f * nightDim(), 0.48f * nightDim(), 0.16f * nightDim());
-
-            glVertex3f(x, 0.03f, z);
-            glVertex3f(x + variation * 0.04f,
-                       height,
-                       z + 0.04f);
-        }
-    }
-
-    glEnd();
+// Random-looking but fixed number between 0 and 1
+float scatter(int i, int k) {
+    float h = sinf(i * 12.9898f + k * 78.233f) * 43758.5453f;
+    return h - floorf(h);
 }
-void drawMorningDew()
-{
-    // Dew drops shine slowly
-    float shine = (sin(timeVal * 2.0f) + 1.0f) / 2.0f;
 
-    glPointSize(1.5f + shine * 1.5f);
+bool insideMustard(float x, float z) {
+    for (int p = 0; p < PLOTS; p++)
+        if (x > plot[p][0] - 0.8f && x < plot[p][1] + 0.8f && z > plot[p][2] - 0.8f && z < plot[p][3] + 0.8f) return true;
+    return false;
+}
 
-    glColor4f(0.75f * nightDim(), 0.90f * nightDim(), 1.0f * nightDim(), 0.85f);
-
-    glBegin(GL_POINTS);
-
-    for (float x = FIELD_X_MIN; x <= FIELD_X_MAX; x += 1.3f)
-    {
-        for (float z = -90.0f; z <= 90.0f; z += 2.7f)
-        {
-            float variation = sin(x * 2.0f + z * 1.5f);
-
-            float y = 0.10f + fabs(variation) * 0.08f;
-
-            glVertex3f(x, y, z);
+// Small tufts of winter grass, scattered unevenly (not in rows)
+void drawWinterGrass() {
+    float k = nightDim();
+    glDisable(GL_LIGHTING);
+    glBegin(GL_TRIANGLES);
+    for (int i = 0; i < 650; i++) {
+        float x = FIELD_X_MIN + scatter(i, 1) * (FIELD_X_MAX - FIELD_X_MIN);
+        float z = -70.0f + scatter(i, 2) * 114.0f;
+        if (insideMustard(x, z)) continue;
+        for (int b = 0; b < 5; b++) {
+            float a = b * 1.3f + i;
+            float h = 0.14f + 0.18f * scatter(i * 7 + b, 3);
+            glColor3f(0.30f * k, 0.40f * k, 0.12f * k);
+            glVertex3f(x - 0.035f, 0.03f, z); glVertex3f(x + 0.035f, 0.03f, z);
+            glColor3f(0.58f * k, 0.62f * k, 0.26f * k);
+            glVertex3f(x + cosf(a) * 0.17f, h, z + sinf(a) * 0.17f);
         }
     }
-
     glEnd();
+    glEnable(GL_LIGHTING);
+}
 
+// A few shining dew drops on the grass, only in the winter morning
+void drawMorningDew() {
+    if (timeOfDay != 0) return;
+    float shine = (sinf(timeVal * 2.0f) + 1.0f) / 2.0f;
+    glDisable(GL_LIGHTING);
+    glPointSize(1.0f + shine * 1.2f);
+    glColor3f(0.85f, 0.94f, 1.0f);
+    glBegin(GL_POINTS);
+    for (int i = 0; i < 220; i++) {
+        float x = FIELD_X_MIN + scatter(i, 4) * (FIELD_X_MAX - FIELD_X_MIN);
+        float z = -70.0f + scatter(i, 5) * 114.0f;
+        if (!insideMustard(x, z)) glVertex3f(x, 0.16f, z);
+    }
+    glEnd();
     glPointSize(1.0f);
+    glEnable(GL_LIGHTING);
 }
 // --- Fruit trees, banana trees, berar houses and mountains ---
 void drawFruit(float x,float y,float z,float sx,float sy,float sz,float red,float green,float blue) {
@@ -1013,18 +1030,28 @@ void drawFruitTree(float x, float z, float scale, int type) {
         };
         for (int i = 0; i < 14; ++i) {
             float ripe = mangoes[i][3];
-            glDisable(GL_LIGHTING);
-            glColor3f(0.20f, 0.29f, 0.07f);
-            glBegin(GL_LINES);
-            glVertex3f(mangoes[i][0], mangoes[i][1] + 0.23f, mangoes[i][2]);
-            glVertex3f(mangoes[i][0] + 0.015f, mangoes[i][1] + 0.38f, mangoes[i][2]);
-            glEnd();
-            glEnable(GL_LIGHTING);
-            float red = 0.66f + 0.25f * ripe;
-            float green = 0.48f + 0.12f * (1.0f - ripe);
-            // Slightly asymmetric oval gives the familiar mango shape.
-            drawFruit(mangoes[i][0], mangoes[i][1], mangoes[i][2],
-                      0.24f, 0.34f, 0.21f, red, green, 0.075f);
+            float mx = mangoes[i][0] * 0.96f, my = mangoes[i][1], mz = mangoes[i][2] * 0.96f;
+            int count = 2 + i % 3;                          // Mangoes grow 2 to 4 together
+            for (int j = 0; j < count; j++) {
+                float a = j * 2.2f + i;
+                float x = mx + cosf(a) * 0.14f, z = mz + sinf(a) * 0.14f;
+                float y = my - 0.10f * j - 0.15f + 0.015f * sinf(timeVal * 3.0f + i + j);
+                glDisable(GL_LIGHTING);
+                glColor3f(0.22f * nightDim(), 0.30f * nightDim(), 0.07f * nightDim());
+                glBegin(GL_LINES);
+                glVertex3f(mx, my + 0.50f, mz); glVertex3f(x, y + 0.14f, z);
+                glEnd();
+                glEnable(GL_LIGHTING);
+                float red = 0.42f + 0.50f * ripe * (j % 2 + 1);
+                float green = 0.62f - 0.10f * ripe;
+                glPushMatrix();
+                glTranslatef(x, y, z);
+                glRotatef(a * 57.0f, 0, 1, 0);
+                glRotatef(12.0f, 0, 0, 1);
+                drawFruit(0.0f, 0.02f, 0.0f, 0.095f, 0.130f, 0.080f, red, green, 0.09f);
+                drawFruit(0.025f, -0.07f, 0.0f, 0.065f, 0.080f, 0.058f, red, green, 0.09f);   // Curved tip
+                glPopMatrix();
+            }
         }
     }
     glPopMatrix();
@@ -1094,6 +1121,7 @@ void drawBanana(float x, float y, float z, float scale, float angle) {
 }
 
 void drawBananaTree(float x, float z, float scale) {
+    drawBananaTreeNew(x, z, scale); return;
     glPushMatrix();
     glTranslatef(x, 0.0f, z);
     glScalef(scale, scale, scale);
@@ -1733,6 +1761,7 @@ void placeAnimal(int kind, int coat, const Walk &w, float scale, bool lying) {
     glRotatef(w.heading - 90.0f, 0, 1, 0);
     glScalef(scale, scale, scale);
     drawQuadruped(kind, coat, w, lying);
+    drawAnimalMarkings(kind, coat, w, lying);
     glPopMatrix();
 }
 
@@ -1801,6 +1830,7 @@ void placeFowl(int kind, int coat, const Walk &w, float scale, bool sitting) {
     glRotatef(w.heading, 0, 1, 0);
     glScalef(scale, scale, scale);
     drawFowl(kind, coat, w, sitting);
+    drawFowlMarkings(kind, coat, w, sitting);
     glPopMatrix();
 }
 
@@ -1854,19 +1884,63 @@ void drawCloud(float x, float y, float z) {
     glutSolidSphere(1.2, 10, 10); glPopMatrix();
 }
 
+// Round disc that always faces the camera. alphaOut gives a soft edge
+void skyDisc(float x, float y, float z, float radius, float r, float g, float b, float alphaIn, float alphaOut) {
+    float dx = cameraX - x, dy = cameraY - y, dz = cameraZ - z;
+    float d = sqrtf(dx*dx + dy*dy + dz*dz);
+    dx /= d; dy /= d; dz /= d;
+    float ux = -dz, uz = dx, ul = sqrtf(ux*ux + uz*uz) + 0.0001f;
+    ux /= ul; uz /= ul;
+    float vx = dy*uz, vy = dz*ux - dx*uz, vz = -dy*ux;
+    glBegin(GL_TRIANGLE_FAN);
+    glColor4f(r, g, b, alphaIn);
+    glVertex3f(x, y, z);
+    glColor4f(r, g, b, alphaOut);
+    for (int i = 0; i <= 48; i++) {
+        float a = i * 2.0f * 3.14159265f / 48.0f;
+        float c = cosf(a) * radius, s = sinf(a) * radius;
+        glVertex3f(x + ux*c + vx*s, y + vy*s, z + uz*c + vz*s);
+    }
+    glEnd();
+}
+
 void drawSunAndMoon() {
     if (season == 2 && isRaining && timeOfDay != 3) return;   // Rain clouds hide the sun
-    glPushMatrix();
-    float angle = dayNightCycle * 3.14159f;
-    float x = cos(angle) * 80.0f, y = sin(angle) * 60.0f;
-    glTranslatef(x, y, -50.0f);
+    // {direction east(+x)/west(-x), height angle, north(-z)} for morning, day, evening, night
+    static const float place[4][3] = {
+        { 60.0f, 20.0f, -80.0f},    // Morning: rising in the east, over the river
+        { 40.0f, 42.0f, -80.0f},    // Day: high in the sky
+        {-55.0f, 21.0f, -80.0f},    // Evening: going down in the west, over the mountain
+        { 25.0f, 33.0f, -80.0f}     // Night: moon
+    };
+    float flat = sqrtf(place[timeOfDay][0] * place[timeOfDay][0] + place[timeOfDay][2] * place[timeOfDay][2]);
+    float dist = 420.0f;
+    float el = place[timeOfDay][1] * 3.14159265f / 180.0f;
+    float x = cameraX + place[timeOfDay][0] / flat * cosf(el) * dist;
+    float z = cameraZ + place[timeOfDay][2] / flat * cosf(el) * dist;
+    float y = cameraY + sinf(el) * dist;
+
+    glDisable(GL_LIGHTING);
+    glDisable(GL_FOG);
+    glEnable(GL_BLEND);
+    glDepthMask(GL_FALSE);
     if (timeOfDay != 3) {
-        if (timeOfDay == 0) glColor3f(1.0f, 0.8f, 0.5f);        // Morning sun
-        else if (timeOfDay == 1) glColor3f(1.0f, 1.0f, 0.0f);   // Day sun
-        else glColor3f(1.0f, 0.4f, 0.1f);                       // Evening sun
-    } else glColor3f(0.9f, 0.9f, 1.0f);                         // Moon
-    glutSolidSphere(3.0, 20, 20);
-    glPopMatrix();
+        float r = 1.0f, g = 0.96f, b = 0.72f;                     // Day
+        if (timeOfDay == 0) { g = 0.78f; b = 0.42f; }             // Morning: golden
+        if (timeOfDay == 2) { g = 0.48f; b = 0.16f; }             // Evening: red-orange
+        skyDisc(x, y, z, 34.0f, r, g, b, 0.40f, 0.0f);            // Glow
+        skyDisc(x, y, z, 11.0f, r, g, b, 1.0f, 1.0f);             // Sun
+        skyDisc(x, y, z, 12.5f, r, g, b, 0.60f, 0.0f);
+    } else {
+        skyDisc(x, y, z, 22.0f, 0.75f, 0.80f, 1.0f, 0.22f, 0.0f);
+        skyDisc(x, y, z, 9.0f, 0.92f, 0.93f, 0.88f, 1.0f, 1.0f);   // Full moon with grey marks
+        skyDisc(x - 2.5f, y + 2.0f, z, 2.4f, 0.70f, 0.72f, 0.72f, 0.7f, 0.2f);
+        skyDisc(x + 3.0f, y - 1.5f, z, 1.8f, 0.70f, 0.72f, 0.72f, 0.7f, 0.2f);
+        skyDisc(x - 0.5f, y - 3.5f, z, 1.4f, 0.70f, 0.72f, 0.72f, 0.7f, 0.2f);
+    }
+    glDepthMask(GL_TRUE);
+    if (season == 5 || (season == 4 && timeOfDay == 0)) { if (!topView) glEnable(GL_FOG); }
+    glEnable(GL_LIGHTING);
 }
 
 // Street lamp: the bulb glows with a soft halo at night
@@ -1927,6 +2001,7 @@ void drawRain() {
 
 
 // ===== Umbrella: carried in rain and in winter (against fog and dew) =====
+bool noUmbrella = false;                    // true for people who are playing
 bool umbrellaTime() {
     return isRaining;                       // Umbrellas only when it rains
 }
@@ -2081,6 +2156,7 @@ void hairShell(float rx, float ry, float rz, float front, float side, float back
 
 // One head with a soft natural face. Center = (0,0,0), looking toward +Z
 void buildFace(bool woman, int tone, int style) {
+    buildFaceNew(woman, tone, style); return;
     static const float skinTone[3][3] = {{0.76f, 0.53f, 0.37f}, {0.65f, 0.43f, 0.28f}, {0.83f, 0.61f, 0.44f}};
     const float *s = skinTone[tone];
     bool old = (!woman && style == 3);
@@ -2183,8 +2259,9 @@ void drawHuman(int type, int color, int pose, float phase, const float *armAngle
     const float *c = cloth[color % 6];
     const float *skin = skinTone[(color + type) % 3];
     bool woman = (type == 1 || type == 4);
+    bool girl = (type == 4), boy = (type == 3), saree = (type == 1);   // Girl: frock, boy: half pant
     bool farmerCloth = (type == 2 || type == 5);                  // 2 = farmer, 5 = fisherman
-    bool rainy = umbrellaTime() && pose <= POSE_STAND && type != 2;   // Farmers use only the mathal
+    bool rainy = umbrellaTime() && !noUmbrella && pose <= POSE_STAND && type != 2;   // Farmers use only the mathal
     int bagHand = (pose == POSE_WALK) ? heldBagHand : -1;
     if (bagHand >= 0 && rainy) bagHand = 0;
 
@@ -2193,17 +2270,19 @@ void drawHuman(int type, int color, int pose, float phase, const float *armAngle
     float lean = 4.0f, hipY = 1.18f;
     for (int i = 0; i < 2; i++) {
         float p = phase + i * 3.14159265f;
-        if (pose == POSE_WALK) {
-            thigh[i] = 27.0f * sinf(p);
-            float lift = cosf(p) > 0 ? cosf(p) : 0;          // Knee bends while the leg swings forward
-            knee[i] = thigh[i] - 50.0f * lift;
-            shoulder[i] = -24.0f * sinf(p);                   // Arms move opposite to the legs
-            elbow[i] = shoulder[i] + 18.0f + 14.0f * (shoulder[i] > 0 ? shoulder[i] / 24.0f : 0);
+        if (pose == POSE_WALK || pose == POSE_RUN) {
+            float A = (pose == POSE_RUN) ? 1.7f : 1.0f;       // Running swings the limbs wider
+            thigh[i] = 27.0f * A * sinf(p);
+            float lift = cosf(p) > 0 ? cosf(p) : 0;
+            knee[i] = thigh[i] - 50.0f * A * lift;
+            shoulder[i] = -24.0f * A * sinf(p);
+            elbow[i] = shoulder[i] + 18.0f + 14.0f * (shoulder[i] > 0 ? shoulder[i] / 24.0f : 0) + (pose == POSE_RUN ? 40.0f : 0.0f);
         } else {
             thigh[i] = 0; knee[i] = 0; shoulder[i] = (i ? -4.0f : 4.0f); elbow[i] = shoulder[i] + 15.0f;
         }
     }
     if (pose == POSE_WALK) hipY += 0.06f * fabsf(cosf(phase));   // Body goes up and down a little
+    if (pose == POSE_RUN) { hipY += 0.12f * fabsf(cosf(phase)); lean = 16.0f; }   // Running: bigger bounce, body leans forward
     if (pose == POSE_STAND && phase != 0.0f) {                    // Standing people talk with their hands
         float talk = sinf(phase * 0.45f); if (talk < 0) talk = 0;
         shoulder[1] = -4.0f + 36.0f * talk; elbow[1] = 11.0f + talk * (70.0f + 22.0f * sinf(phase * 1.8f));
@@ -2246,10 +2325,12 @@ void drawHuman(int type, int color, int pose, float phase, const float *armAngle
         float top[3] = {x, hipY, 0};
         joint(top, 0.56f, thigh[i], kneeP[i]);
         joint(kneeP[i], 0.56f, knee[i], foot[i]);
-        if (woman) glColor3f(c[0] * 0.8f, c[1] * 0.8f, c[2] * 0.8f);
+        if (girl) glColor3f(skin[0], skin[1], skin[2]);
+        else if (boy) { if (color % 2) glColor3f(0.55f, 0.45f, 0.28f); else glColor3f(0.22f, 0.28f, 0.50f); }   // Half pant
+        else if (saree) glColor3f(c[0] * 0.8f, c[1] * 0.8f, c[2] * 0.8f);
         else glColor3f(0.20f, 0.22f, 0.32f);
         bone(top, kneeP[i], 0.14f, 0.11f);
-        if (farmerCloth) glColor3f(skin[0], skin[1], skin[2]);   // Farmer and fisherman fold up the lungi
+        if (farmerCloth || boy || girl) glColor3f(skin[0], skin[1], skin[2]);   // Bare legs below the half pant / frock
         bone(kneeP[i], foot[i], 0.10f, 0.07f);
         glColor3f(0.25f, 0.14f, 0.08f);
         glPushMatrix(); glTranslatef(x, foot[i][1] - 0.03f, foot[i][2] + 0.08f); glScalef(0.17f, 0.10f, 0.32f); glutSolidCube(1.0f); glPopMatrix();
@@ -2257,15 +2338,15 @@ void drawHuman(int type, int color, int pose, float phase, const float *armAngle
 
     // ---- Lungi / saree skirt ----
     if (pose != POSE_SIT && pose != POSE_REST && (woman || type == 0 || farmerCloth)) {
-        float bottom = farmerCloth ? 0.55f : (woman ? 0.12f : 0.20f);
+        float bottom = farmerCloth ? 0.55f : (girl ? 0.64f : (saree ? 0.12f : 0.20f));
         float drop = (hipY - 0.10f > bottom) ? hipY - bottom : 0.3f;
         if (type == 0) glColor3f(0.18f + 0.1f * (color % 3), 0.35f, 0.48f);
         else if (type == 2) glColor3f(0.20f, 0.45f, 0.40f);
         else if (type == 5) glColor3f(0.34f, 0.18f, 0.20f);
         else glColor3f(c[0], c[1], c[2]);
         float low[3] = {0, hipY - drop, (kneeP[0][2] + kneeP[1][2]) * 0.4f};
-        drawLimb(hip[0], hip[1] + 0.05f, hip[2], low[0], low[1], low[2], 0.30f, woman ? 0.42f : 0.34f);
-        if (woman) {                                              // Saree border (par)
+        drawLimb(hip[0], hip[1] + 0.05f, hip[2], low[0], low[1], low[2], 0.30f, girl ? 0.50f : (woman ? 0.42f : 0.34f));
+        if (saree) {                                              // Saree border (par)
             glColor3f(0.95f, 0.75f, 0.15f);
             drawLimb(low[0], low[1] + 0.09f, low[2], low[0], low[1], low[2], 0.425f, 0.43f);
         }
@@ -2284,7 +2365,7 @@ void drawHuman(int type, int color, int pose, float phase, const float *armAngle
     if (farmerCloth) glColor3f(0.88f, 0.86f, 0.78f); else glColor3f(c[0], c[1], c[2]);
     bone(hip, neck, 0.25f, 0.29f);
     ball(hip[0], hip[1], hip[2], 0.25f);
-    if (woman) {                                                  // Aanchol: flat cloth over the shoulder
+    if (saree) {                                                  // Aanchol: flat cloth over the shoulder
         float mid = (hipY + neck[1]) * 0.5f;
         const float cloth3[6][3] = {
             {0.17f, hipY + 0.06f, 0.285f}, {0.03f, mid, neck[2] * 0.5f + 0.315f}, {-0.15f, neck[1] + 0.07f, neck[2] + 0.255f},
@@ -2364,7 +2445,7 @@ void drawHuman(int type, int color, int pose, float phase, const float *armAngle
 
 // Places a villager in the world. facing: 0 = +Z, 90 = +X, 180 = -Z, -90 = -X
 void drawPersonAt(float x, float z, float facing, int type, int color, int pose = POSE_STAND, float phase = 0.0f) {
-    float scale = (type == 3 || type == 4) ? 0.68f : 1.0f;
+    float scale = (type == 3 || type == 4) ? 0.55f : 1.0f;   // Children are small
     glPushMatrix();
     glTranslatef(x, 0.12f, z);
     if (pose == POSE_STAND) {                  // Even standing people keep moving a little
@@ -2883,11 +2964,12 @@ void drawBazar() {
     drawShop(28.0f, -55.0f, 3);
     drawShop(28.0f, -47.0f, 4);
     drawShop(17.5f, -55.0f, 5);
+    drawShopSigns();
 
     if (isNight()) {                                // Night: only a few people are still in the bazaar
         drawPersonAt(25.0f, -54.0f, 90, 0, 3);
         drawPersonAt(13.9f, -54.2f, 90, 0, 0);
-        drawShopper(11.6f, -67.0f, -43.0f, 31.0f, 0, 5);
+        drawShopper(11.6f, -67.0f, -53.0f, 31.0f, 0, 5);
         return;
     }
 
@@ -2903,8 +2985,8 @@ void drawBazar() {
     // People coming and going
     drawShopper(21.4f, -66.0f, -43.0f, 0.0f, 0, 3);
     drawShopper(23.0f, -66.0f, -43.0f, 19.0f, 1, 2);
-    drawShopper(11.6f, -67.0f, -43.0f, 31.0f, 0, 5);
-    drawShopper(10.2f, -66.0f, -44.0f, 8.0f, 1, 0);
+    drawShopper(11.6f, -67.0f, -53.0f, 31.0f, 0, 5);
+    drawShopper(10.2f, -66.0f, -53.0f, 8.0f, 1, 0);
 
     // Open-air vegetable seller sitting on the ground
     drawBasket(10.8f, -49.8f, 0); drawBasket(11.4f, -48.8f, 4);
@@ -3057,6 +3139,890 @@ void drawBackHills() {
     glEnable(GL_LIGHTING);
 }
 
+// ===== Realism upgrade: trees, palms, banana, faces, animals, birds, fireflies, kids' play, shop signs =====
+
+
+// small repeatable random number (same result every frame for the same i, k)
+static float hrand(int i, int k) {
+    float h = sinf(i * 12.9898f + k * 78.233f) * 43758.5453f;
+    return h - floorf(h);
+}
+static void colk(float r, float g, float b, float k) {
+    glColor3f(fminf(1.0f, r * k), fminf(1.0f, g * k), fminf(1.0f, b * k));
+}
+
+// ============================================================================
+//  1. REAL TREES: dark leafy core + many small shaded leaves (no big flat quads)
+// ============================================================================
+static void leafClump(float cx, float cy, float cz, float radius, int count, float leafLen) {
+    float k = nightDim();
+    glBegin(GL_TRIANGLES);
+    for (int i = 0; i < count; i++) {
+        float th = rand01() * 2.0f * BUSH_PI;
+        float v = rand01() * 2.0f - 1.0f;
+        float h = sqrtf(1.0f - v * v);
+        float rr = radius * (0.60f + 0.40f * rand01());
+        float dx = cosf(th) * h, dy = v, dz = sinf(th) * h;
+        float px = cx + dx * rr, py = cy + dy * rr * 0.80f, pz = cz + dz * rr;
+        // leaf points outward, droops a little, random twist
+        float ox = dx + (rand01() - 0.5f) * 0.9f;
+        float oy = dy * 0.6f - 0.25f + (rand01() - 0.5f) * 0.6f;
+        float oz = dz + (rand01() - 0.5f) * 0.9f;
+        float ol = sqrtf(ox * ox + oy * oy + oz * oz) + 0.0001f;
+        float len = leafLen * (0.90f + 0.5f * rand01());
+        float lx = ox / ol * len, ly = oy / ol * len, lz = oz / ol * len;
+        float sx = -lz, sz = lx, sy = (rand01() - 0.5f) * len * 0.5f;
+        float sl = sqrtf(sx * sx + sy * sy + sz * sz) + 0.0001f;
+        float w = len * ((leafLen > 0.4f) ? 0.13f : 0.21f);   // Narrow, pointed leaf
+        sx = sx / sl * w; sy = sy / sl * w; sz = sz / sl * w;
+
+        float light = 0.50f + 0.50f * (v + 1.0f) * 0.5f + (rand01() - 0.5f) * 0.20f;
+        float r = (0.13f + 0.09f * rand01()) * light * leafMul[0] + leafAdd[0];
+        float g = (0.44f + 0.16f * rand01()) * light * leafMul[1] + leafAdd[1];
+        float b = 0.09f * light * leafMul[2] + leafAdd[2];
+
+        colk(r * 0.65f, g * 0.65f, b * 0.65f, k); glVertex3f(px, py, pz);
+        colk(r, g, b, k);                         glVertex3f(px + lx * 0.4f + sx, py + ly * 0.4f + sy + len * 0.06f, pz + lz * 0.4f + sz);
+        colk(r * 1.1f, g * 1.1f, b, k);           glVertex3f(px + lx, py + ly, pz + lz);
+
+        colk(r * 0.65f, g * 0.65f, b * 0.65f, k); glVertex3f(px, py, pz);
+        colk(r * 1.1f, g * 1.1f, b, k);           glVertex3f(px + lx, py + ly, pz + lz);
+        colk(r, g, b, k);                         glVertex3f(px + lx * 0.4f - sx, py + ly * 0.4f - sy + len * 0.06f, pz + lz * 0.4f - sz);
+    }
+    glEnd();
+}
+
+static void leafyCore(float cx, float cy, float cz, float radius) {
+    float k = nightDim();
+    colk(0.10f * leafMul[0] + leafAdd[0] * 0.5f, 0.30f * leafMul[1] + leafAdd[1] * 0.5f, 0.06f, k);
+    glPushMatrix(); glTranslatef(cx, cy, cz); glScalef(1.0f, 0.82f, 1.0f);
+    glutSolidSphere(radius, 10, 8);
+    glPopMatrix();
+}
+
+static void buildOneTreeNew(GLuint list, int seed, float trunkH, float spread, float crownH, float leafLen) {
+    srand(seed);
+    glNewList(list, GL_COMPILE);
+
+    // trunk, flared base, roots and bark ridges
+    glColor3f(0.30f, 0.20f, 0.11f);
+    drawLimb(0, 0, 0, 0.05f, trunkH * 0.35f, 0, 0.55f, 0.36f);
+    glColor3f(0.34f, 0.23f, 0.12f);
+    drawLimb(0.05f, trunkH * 0.35f, 0, 0, trunkH, 0, 0.36f, 0.26f);
+    glColor3f(0.30f, 0.20f, 0.11f);
+    for (int i = 0; i < 6; i++) {
+        float a = i * 2.0f * BUSH_PI / 6.0f + 0.3f;
+        drawLimb(0, 0.45f, 0, cosf(a) * 0.75f, -0.04f, sinf(a) * 0.75f, 0.24f, 0.07f);
+    }
+
+    // branches (each splits in two)
+    float ends[24][3];
+    int n = 0;
+    for (int i = 0; i < 8; i++) {
+        float a = i * 2.0f * BUSH_PI / 8.0f + rand01() * 0.5f;
+        float reach = spread * (i < 6 ? 0.55f + rand01() * 0.2f : 0.2f);
+        float mx = cosf(a) * reach, mz = sinf(a) * reach;
+        float my = trunkH + crownH * (i < 6 ? 0.20f + rand01() * 0.2f : 0.60f);
+        glColor3f(0.33f, 0.22f, 0.11f);
+        drawLimb(0, trunkH - 0.5f + rand01() * 0.5f, 0, mx, my, mz, 0.20f, 0.11f);
+        for (int t = 0; t < 2; t++) {
+            float a2 = a + (t == 0 ? -0.5f : 0.5f);
+            float ex = mx + cosf(a2) * spread * 0.30f;
+            float ez = mz + sinf(a2) * spread * 0.30f;
+            float ey = my + crownH * (0.08f + rand01() * 0.22f);
+            glColor3f(0.36f, 0.24f, 0.12f);
+            drawLimb(mx, my, mz, ex, ey, ez, 0.11f, 0.04f);
+            ends[n][0] = ex; ends[n][1] = ey; ends[n][2] = ez; n++;
+        }
+    }
+
+    glDisable(GL_LIGHTING);
+    int cnt = (leafLen > 0.4f) ? 270 : 300;
+    for (int i = 0; i < n; i++) {
+        float cr = spread * 0.42f;
+        leafyCore(ends[i][0], ends[i][1], ends[i][2], cr * 0.58f);
+        leafClump(ends[i][0], ends[i][1], ends[i][2], cr, cnt, leafLen);
+    }
+    for (int i = 0; i < 18; i++) {                         // fill the middle and top
+        float a = i * 2.39996f;
+        float d = spread * 0.65f * sqrtf((i + 0.5f) / 18.0f);
+        float y = trunkH + crownH * (0.90f - 0.40f * d / spread) + (rand01() - 0.5f) * 0.5f;
+        leafyCore(cosf(a) * d, y, sinf(a) * d, spread * 0.24f);
+        leafClump(cosf(a) * d, y, sinf(a) * d, spread * 0.40f, cnt, leafLen);
+    }
+    glEnable(GL_LIGHTING);
+    glEndList();
+}
+
+// ============================================================================
+//  2. COCONUT PALMS and TAL (palmyra) PALMS
+// ============================================================================
+static GLuint coconutList[2] = {0, 0};
+static GLuint talList = 0;
+
+static void palmFrond(float cx, float cy, float cz, float ang, float L, float droop, float k) {
+    const int N = 10;
+    float rx[N + 1], ry[N + 1], rz[N + 1];
+    float dx = cosf(ang), dz = sinf(ang), px = -dz, pz = dx;
+    for (int j = 0; j <= N; j++) {
+        float t = (float)j / N;
+        rx[j] = cx + dx * L * t;
+        rz[j] = cz + dz * L * t;
+        ry[j] = cy + L * (0.50f * t - droop * t * t);
+    }
+    glBegin(GL_TRIANGLES);
+    for (int j = 1; j < N; j++) {
+        float t = (float)j / N;
+        float ll = L * 0.27f * (0.30f + 0.70f * sinf(BUSH_PI * t));
+        for (int s = -1; s <= 1; s += 2) {
+            float tipx = rx[j] + px * s * ll * 0.80f + dx * ll * 0.60f;
+            float tipy = ry[j] - ll * 0.55f;
+            float tipz = rz[j] + pz * s * ll * 0.80f + dz * ll * 0.60f;
+            glColor3f(0.10f * k, 0.30f * k, 0.06f * k);
+            glVertex3f(rx[j], ry[j], rz[j]);
+            glVertex3f(rx[j + 1], ry[j + 1], rz[j + 1]);
+            glColor3f((0.26f + 0.04f * s) * k, 0.55f * k, 0.12f * k);
+            glVertex3f(tipx, tipy, tipz);
+        }
+    }
+    glEnd();
+    glLineWidth(2.5f);
+    glColor3f(0.42f * k, 0.50f * k, 0.18f * k);
+    glBegin(GL_LINE_STRIP);
+    for (int j = 0; j <= N; j++) glVertex3f(rx[j], ry[j], rz[j]);
+    glEnd();
+    glLineWidth(1.0f);
+}
+
+static void buildCoconut(GLuint list, int seed, float H, float lean, float lean2) {
+    srand(seed);
+    float k = nightDim();
+    glNewList(list, GL_COMPILE);
+    const int N = 12;
+    float tx[N + 1], ty[N + 1], tz[N + 1];
+    for (int i = 0; i <= N; i++) { float t = (float)i / N; tx[i] = lean * t * t; ty[i] = H * t; tz[i] = lean2 * t * t; }
+    glColor3f(0.36f, 0.30f, 0.21f);
+    drawLimb(0, 0, 0, 0, 0.5f, 0, 0.44f, 0.33f);
+    for (int i = 0; i < N; i++) {            // ringed trunk
+        float r0 = 0.32f - 0.12f * i / N, r1 = 0.32f - 0.12f * (i + 1) / N;
+        if (i % 2) glColor3f(0.46f, 0.39f, 0.29f); else glColor3f(0.38f, 0.31f, 0.22f);
+        drawLimb(tx[i], ty[i], tz[i], tx[i + 1], ty[i + 1], tz[i + 1], r0 * (i % 2 ? 1.0f : 1.07f), r1 * (i % 2 ? 1.07f : 1.0f));
+    }
+    float cx = tx[N], cy = ty[N], cz = tz[N];
+    glColor3f(0.36f, 0.42f, 0.12f);          // coconuts
+    for (int i = 0; i < 6; i++) {
+        float a = i * 1.05f;
+        glPushMatrix();
+        glTranslatef(cx + cosf(a) * 0.28f, cy - 0.25f - 0.10f * (i % 2), cz + sinf(a) * 0.28f);
+        glutSolidSphere(0.19f, 8, 6);
+        glPopMatrix();
+    }
+    glDisable(GL_LIGHTING);
+    for (int i = 0; i < 11; i++) {
+        float ang = i * 2.0f * BUSH_PI / 11.0f + rand01() * 0.25f;
+        float L = 3.6f + rand01() * 0.9f;
+        palmFrond(cx, cy + 0.05f, cz, ang, L, 0.75f + rand01() * 0.45f, k);
+    }
+    glEnable(GL_LIGHTING);
+    glEndList();
+}
+
+static void buildTal(GLuint list, int seed) {
+    srand(seed);
+    float k = nightDim();
+    glNewList(list, GL_COMPILE);
+    const float H = 8.6f;
+    const int N = 14;
+    for (int i = 0; i < N; i++) {
+        float y0 = H * i / N, y1 = H * (i + 1) / N;
+        float r0 = 0.30f + 0.05f * sinf(BUSH_PI * i / N) + (i == 0 ? 0.12f : 0.0f);
+        float r1 = 0.30f + 0.05f * sinf(BUSH_PI * (i + 1) / N) - 0.04f * (i + 1) / N;
+        if (i % 2) glColor3f(0.36f, 0.31f, 0.26f); else glColor3f(0.29f, 0.25f, 0.20f);
+        drawLimb(0, y0, 0, 0, y1, 0, r0, r1);
+    }
+    glColor3f(0.17f, 0.13f, 0.09f);          // fruit cluster
+    for (int i = 0; i < 6; i++) {
+        float a = i * 1.1f;
+        glPushMatrix(); glTranslatef(cosf(a) * 0.32f, H - 0.3f - 0.1f * (i % 2), sinf(a) * 0.32f);
+        glutSolidSphere(0.20f, 8, 6); glPopMatrix();
+    }
+    glDisable(GL_LIGHTING);
+    for (int i = 0; i < 20; i++) {           // stiff fan shaped leaves
+        float ang = i * 2.0f * BUSH_PI / 20.0f + rand01() * 0.15f;
+        float px = cosf(ang) * 0.9f, pz = sinf(ang) * 0.9f, py = H + 0.30f + 0.25f * (i % 3);
+        glColor3f(0.40f * k, 0.36f * k, 0.15f * k);
+        glLineWidth(2.0f);
+        glBegin(GL_LINES); glVertex3f(0, H + 0.1f, 0); glVertex3f(px, py, pz); glEnd();
+        glLineWidth(1.0f);
+        glBegin(GL_TRIANGLES);                 // Separate drooping blades, so the fan looks like a real palm leaf
+        for (int j = 0; j <= 8; j++) {
+            float d = (j - 4) / 4.0f * 0.62f;
+            float fl = 1.9f * (1.0f - 0.18f * fabsf(d));
+            for (int sd = -1; sd <= 1; sd += 2) {
+                float a2 = ang + d + sd * 0.045f;
+                glColor3f(0.12f * k, 0.30f * k, 0.07f * k);
+                glVertex3f(px, py, pz);
+                glColor3f((0.30f + 0.06f * (j % 2)) * k, 0.56f * k, 0.14f * k);
+                glVertex3f(px + cosf(a2 + sd * 0.0f) * fl, py + 0.10f - 0.95f * fabsf(d) - 0.55f, pz + sinf(a2) * fl);
+                glColor3f((0.22f + 0.06f * (j % 2)) * k, 0.46f * k, 0.12f * k);
+                glVertex3f(px + cosf(ang + d) * fl * 0.55f, py + 0.22f - 0.45f * fabsf(d) - 0.20f, pz + sinf(ang + d) * fl * 0.55f);
+            }
+        }
+        glEnd();
+    }
+    glEnable(GL_LIGHTING);
+    glEndList();
+}
+
+void buildTreeListsNew() {
+    if (mangoTreeList == 0) mangoTreeList = glGenLists(1);
+    for (int i = 0; i < 3; i++) if (shadeTreeList[i] == 0) shadeTreeList[i] = glGenLists(1);
+    if (coconutList[0] == 0) coconutList[0] = glGenLists(1);
+    if (coconutList[1] == 0) coconutList[1] = glGenLists(1);
+    if (talList == 0) talList = glGenLists(1);
+
+    buildOneTreeNew(shadeTreeList[0], 11, 3.2f, 3.0f, 3.4f, 0.34f);   // round tree
+    buildOneTreeNew(shadeTreeList[1], 23, 3.6f, 2.5f, 4.2f, 0.33f);   // tall tree
+    buildOneTreeNew(shadeTreeList[2], 37, 2.9f, 3.5f, 2.8f, 0.34f);   // wide tree
+    buildOneTreeNew(mangoTreeList,    53, 2.8f, 3.1f, 3.3f, 0.45f);   // mango tree
+    buildCoconut(coconutList[0], 71, 9.0f, 1.3f, 0.3f);
+    buildCoconut(coconutList[1], 83, 10.5f, -1.6f, 0.6f);
+    buildTal(talList, 97);
+}
+
+static void drawPalmAt(GLuint list, float x, float z, float scale, float rot) {
+    glPushMatrix();
+    glTranslatef(x, 0, z);
+    glRotatef(rot, 0, 1, 0);
+    glScalef(scale, scale, scale);
+    glCallList(list);
+    glPopMatrix();
+}
+
+void drawPalmTrees() {
+    static const float coco[7][4] = {{-34, -16, 1.0f, 20}, {-13, -33, 1.1f, 140}, {-12, 50, 0.95f, 260},
+                                     {-38, 10, 1.05f, 80}, {31, -16, 1.0f, 200}, {13, 24, 1.1f, 10}, {32, 28, 0.95f, 300}};
+    static const float tal[5][4]  = {{-48, -8, 1.0f, 0}, {-31, -54, 1.1f, 60}, {31, -82, 1.0f, 120},
+                                     {31, 95, 1.05f, 200}, {-12, 78, 1.0f, 30}};
+    for (int i = 0; i < 7; i++) drawPalmAt(coconutList[i % 2], coco[i][0], coco[i][1], coco[i][2], coco[i][3]);
+    for (int i = 0; i < 5; i++) drawPalmAt(talList, tal[i][0], tal[i][1], tal[i][2], tal[i][3]);
+}
+
+// ============================================================================
+//  3. BANANA TREE: layered green/brown pseudostem, big leaves, flower bud
+// ============================================================================
+void drawBananaTreeNew(float x, float z, float scale) {
+    glPushMatrix();
+    glTranslatef(x, 0.0f, z);
+    glScalef(scale, scale, scale);
+
+    for (int i = 0; i < 9; i++) {
+        float y0 = i * 0.56f, y1 = y0 + 0.60f;
+        float r0 = 0.50f - 0.025f * i, r1 = r0 - 0.025f;
+        if (i < 2) glColor3f(0.46f, 0.34f, 0.17f);              // dry brown sheaths at the base
+        else if (i % 2) glColor3f(0.50f, 0.62f, 0.27f);
+        else glColor3f(0.42f, 0.55f, 0.22f);
+        drawLimb(0.0f, y0, 0.0f, 0.0f, y1, 0.0f, r0, r1);
+        glColor3f(0.28f, 0.36f, 0.12f);                         // dark line between sheaths
+        drawLimb(0.0f, y1 - 0.04f, 0.0f, 0.0f, y1 + 0.02f, 0.0f, r1 * 1.06f, r1 * 1.06f);
+    }
+
+    const float leafAngles[9] = {-165.0f, -130.0f, -95.0f, -58.0f, -20.0f, 18.0f, 55.0f, 95.0f, 145.0f};
+    const float leafLengths[9] = {3.6f, 4.0f, 4.5f, 4.6f, 4.1f, 4.5f, 4.2f, 3.9f, 3.7f};
+    for (int i = 0; i < 9; ++i) {
+        float lift = (i == 2 || i == 7) ? 1.0f : 0.30f;
+        float droop = (i == 2 || i == 7) ? 0.25f : 1.15f + 0.12f * (i % 3);
+        drawBananaLeaf(leafAngles[i], leafLengths[i], 0.48f, lift, droop, i % 4);
+    }
+
+    glDisable(GL_LIGHTING);
+    glColor3f(0.30f * nightDim(), 0.47f * nightDim(), 0.10f * nightDim());
+    glLineWidth(4.0f);
+    glBegin(GL_LINE_STRIP);
+    glVertex3f(0.0f, 5.05f, 0.05f); glVertex3f(0.18f, 4.65f, 0.35f); glVertex3f(0.28f, 4.15f, 0.60f);
+    glEnd();
+    glLineWidth(1.0f);
+    glEnable(GL_LIGHTING);
+
+    for (int row = 0; row < 2; ++row) {
+        float yy = 3.75f - row * 0.48f;
+        int count = (row == 0) ? 6 : 5;
+        for (int i = 0; i < count; ++i) {
+            float xx = (i - (count - 1) * 0.5f) * 0.19f;
+            float zz = 0.62f + 0.08f * (1.0f - fabsf(i - (count - 1) * 0.5f));
+            drawBanana(xx, yy, zz, 1.0f, (i - (count - 1) * 0.5f) * 10.0f);
+        }
+    }
+    glColor3f(0.45f, 0.10f, 0.30f);                              // purple flower bud
+    blob(0.30f, 3.10f, 0.62f, 0.16f, 0.30f, 0.14f);
+    glPopMatrix();
+}
+
+// ============================================================================
+//  4. NATURAL FACES (longer head, jaw, chin, real eyes, brows, nose, lips)
+// ============================================================================
+void buildFaceNew(bool woman, int tone, int style) {
+    static const float skinTone[3][3] = {{0.76f, 0.53f, 0.37f}, {0.65f, 0.43f, 0.28f}, {0.83f, 0.61f, 0.44f}};
+    const float *s = skinTone[tone];
+    bool old = (!woman && style == 3);
+    float hr = old ? 0.72f : 0.06f, hg = old ? 0.71f : 0.04f, hb = old ? 0.69f : 0.028f;
+
+    glColor3f(s[0], s[1], s[2]);
+    blob(0, 0.020f, -0.010f, 0.200f, 0.252f, 0.214f);                          // skull
+    blob(0, -0.070f, 0.050f, woman ? 0.150f : 0.168f, 0.150f, 0.160f);         // cheeks and jaw
+    blob(0, -0.150f, 0.105f, woman ? 0.075f : 0.092f, 0.062f, 0.075f);         // chin
+    glColor3f(s[0] * 1.04f, s[1] * 1.04f, s[2] * 1.04f);
+    blob(0, 0.115f, 0.115f, 0.135f, 0.075f, 0.090f);                            // forehead
+
+    for (int e = -1; e <= 1; e += 2) {
+        glColor3f(s[0] * 0.86f, s[1] * 0.84f, s[2] * 0.84f);
+        blob(e * 0.082f, 0.030f, 0.178f, 0.056f, 0.034f, 0.022f);               // eye socket shade
+        glColor3f(0.95f, 0.93f, 0.89f);
+        blob(e * 0.080f, 0.022f, 0.190f, 0.043f, 0.022f, 0.017f);               // white of the eye
+        glColor3f(0.20f, 0.11f, 0.06f);
+        blob(e * 0.078f, 0.021f, 0.203f, 0.022f, 0.022f, 0.009f);               // iris
+        glColor3f(0.02f, 0.01f, 0.01f);
+        blob(e * 0.078f, 0.021f, 0.210f, 0.011f, 0.011f, 0.005f);               // pupil
+        glColor3f(1.0f, 1.0f, 1.0f);
+        blob(e * 0.071f, 0.028f, 0.213f, 0.004f, 0.004f, 0.003f);               // eye sparkle
+        glColor3f(woman ? 0.04f : 0.10f, woman ? 0.02f : 0.06f, 0.03f);        // upper lid and lashes
+        drawLimb(e * 0.038f, 0.036f, 0.206f, e * 0.080f, 0.048f, 0.210f, 0.0075f, 0.0095f);
+        drawLimb(e * 0.080f, 0.048f, 0.210f, e * 0.124f, 0.034f, 0.190f, 0.0095f, 0.005f);
+        glColor3f(old ? 0.58f : 0.07f, old ? 0.56f : 0.045f, old ? 0.53f : 0.03f);   // eyebrows
+        drawLimb(e * 0.030f, 0.076f, 0.206f, e * 0.082f, 0.092f, 0.203f, woman ? 0.0085f : 0.013f, woman ? 0.0085f : 0.014f);
+        drawLimb(e * 0.082f, 0.092f, 0.203f, e * 0.134f, 0.070f, 0.175f, woman ? 0.0085f : 0.012f, 0.004f);
+        glColor3f(s[0] * 0.95f, s[1] * 0.93f, s[2] * 0.93f);
+        blob(e * 0.200f, 0.000f, -0.010f, 0.026f, 0.060f, 0.040f);              // ears
+        glColor3f(s[0] * 0.80f, s[1] * 0.74f, s[2] * 0.72f);
+        blob(e * 0.205f, 0.000f, -0.002f, 0.012f, 0.040f, 0.022f);
+        glColor3f(fminf(1.0f, s[0] + 0.06f), s[1] * 0.92f, s[2] * 0.90f);       // soft cheeks
+        blob(e * 0.115f, -0.050f, 0.150f, 0.050f, 0.040f, 0.030f);
+    }
+
+    glColor3f(s[0] * 0.98f, s[1] * 0.95f, s[2] * 0.93f);                         // nose
+    drawLimb(0, 0.040f, 0.200f, 0, -0.042f, 0.240f, 0.014f, 0.024f);
+    blob(0, -0.050f, 0.240f, 0.031f, 0.023f, 0.022f);
+    blob(-0.027f, -0.052f, 0.222f, 0.018f, 0.015f, 0.016f);
+    blob( 0.027f, -0.052f, 0.222f, 0.018f, 0.015f, 0.016f);
+    glColor3f(0.10f, 0.05f, 0.04f);
+    blob(-0.012f, -0.060f, 0.253f, 0.007f, 0.005f, 0.004f);
+    blob( 0.012f, -0.060f, 0.253f, 0.007f, 0.005f, 0.004f);
+
+    for (int e = -1; e <= 1; e += 2) {                                           // lips with a gentle smile
+        if (woman) glColor3f(0.66f, 0.24f, 0.24f); else glColor3f(s[0] * 0.78f, s[1] * 0.58f, s[2] * 0.58f);
+        drawLimb(0, -0.102f, 0.213f, e * 0.058f, -0.094f, 0.192f, 0.0115f, 0.004f);
+        if (woman) glColor3f(0.72f, 0.28f, 0.27f); else glColor3f(s[0] * 0.84f, s[1] * 0.64f, s[2] * 0.62f);
+        drawLimb(0, -0.121f, 0.208f, e * 0.050f, -0.100f, 0.190f, 0.0145f, 0.005f);
+    }
+    if (!woman && (style == 1 || old)) {                                         // moustache
+        glColor3f(hr, hg, hb);
+        for (int e = -1; e <= 1; e += 2) drawLimb(0, -0.078f, 0.220f, e * 0.078f, -0.094f, 0.192f, 0.016f, 0.005f);
+    }
+    if (old) {                                                                   // white beard
+        glColor3f(0.76f, 0.75f, 0.72f);
+        blob(0, -0.175f, 0.115f, 0.100f, 0.068f, 0.085f);
+        for (int e = -1; e <= 1; e += 2) drawLimb(e * 0.085f, -0.165f, 0.11f, e * 0.175f, -0.045f, 0.035f, 0.040f, 0.018f);
+    }
+
+    glColor3f(hr, hg, hb);                                                       // hair
+    glPushMatrix(); glTranslatef(0, 0.018f, -0.008f);
+    if (woman) hairShell(0.224f, 0.268f, 0.236f, 0.56f, -0.42f, -0.72f, 0.13f);
+    else       hairShell(0.220f, 0.266f, 0.232f, 0.64f, 0.06f, -0.52f, style == 2 ? 0.08f : 0.0f);
+    glPopMatrix();
+    if (!woman) {                                                                // sideburns
+        for (int e = -1; e <= 1; e += 2) blob(e * 0.190f, -0.020f, 0.050f, 0.020f, 0.070f, 0.040f);
+    } else if (style == 4) {                                                     // girl with two braids
+        for (int e = -1; e <= 1; e += 2) {
+            for (int i = 0; i < 5; i++) blob(e * (0.18f + 0.008f * i), -0.12f - 0.075f * i, -0.07f + 0.012f * i, 0.052f, 0.055f, 0.050f);
+            glColor3f(0.88f, 0.10f, 0.12f); blob(e * 0.22f, -0.48f, -0.015f, 0.06f, 0.025f, 0.05f);
+            glColor3f(hr, hg, hb);
+        }
+    } else {
+        blob(0, -0.085f, -0.230f, 0.130f, 0.105f, 0.095f);                       // bun
+        glColor3f(0.95f, 0.75f, 0.18f);                                          // earrings
+        blob(-0.215f, -0.075f, 0.0f, 0.018f, 0.024f, 0.018f);
+        blob( 0.215f, -0.075f, 0.0f, 0.018f, 0.024f, 0.018f);
+        glColor3f(0.80f, 0.04f, 0.04f);                                          // bindi
+        blob(0, 0.112f, 0.200f, 0.014f, 0.014f, 0.007f);
+    }
+}
+
+// ============================================================================
+//  5. COW / GOAT / HEN: patches, fur strokes and feather strokes over the body
+//     (called right after drawQuadruped / drawFowl, same transform)
+// ============================================================================
+void drawAnimalMarkings(int kind, int coat, const Walk &w, bool lying) {
+    static const float cowCoat[3][3]  = {{0.55f, 0.27f, 0.12f}, {0.82f, 0.78f, 0.70f}, {0.26f, 0.16f, 0.11f}};
+    static const float goatCoat[3][3] = {{0.10f, 0.09f, 0.09f}, {0.50f, 0.30f, 0.16f}, {0.86f, 0.82f, 0.74f}};
+    bool goat = (kind == 1);
+    float k = nightDim();
+    const float *c = goat ? goatCoat[coat % 3] : cowCoat[coat % 3];
+    float drop = lying ? -0.72f : (w.moving ? 0.035f * fabsf(sinf(w.step)) : 0.0f);
+    float rz = goat ? 0.40f : 0.46f;
+
+    glPushMatrix();
+    glTranslatef(0, drop, 0);
+
+    // patches (white on dark coats, brown on the pale cow)
+    float pr = 0.90f, pg = 0.87f, pb = 0.80f;
+    if (coat == 1 && !goat) { pr = 0.50f; pg = 0.28f; pb = 0.14f; }
+    if (goat && coat == 2)  { pr = 0.22f; pg = 0.16f; pb = 0.12f; }
+    glColor3f(pr, pg, pb);
+    int nSpots = goat ? 4 : 6;
+    for (int i = 0; i < nSpots; i++)
+        for (int side = -1; side <= 1; side += 2) {
+            float x = (hrand(i + coat * 7, kind + side * 3) - 0.5f) * 1.5f;
+            float y = 1.05f + hrand(i + 3, coat + kind * 5 + side) * 0.42f;
+            float t = 1.0f - (x / 0.92f) * (x / 0.92f) - ((y - 1.2f) / 0.52f) * ((y - 1.2f) / 0.52f);
+            if (t < 0.12f) continue;
+            float zz = side * rz * sqrtf(t);
+            blob(x, y, zz * 0.97f, 0.16f + 0.14f * hrand(i, 9 + side), 0.12f + 0.10f * hrand(i, 4 + side), 0.07f);
+        }
+
+    // short hair strokes give the skin a natural texture
+    glDisable(GL_LIGHTING);
+    glLineWidth(1.0f);
+    glBegin(GL_LINES);
+    int n = goat ? 220 : 150;
+    float len = goat ? 0.16f : 0.09f;
+    for (int i = 0; i < n; i++) {
+        float th = hrand(i, 21 + coat) * 2.0f * BUSH_PI;
+        float v = hrand(i, 22 + coat) * 1.5f - 0.6f;
+        float hh = sqrtf(1.0f - v * v);
+        float dx = cosf(th) * hh, dz = sinf(th) * hh;
+        float px = 0.93f * dx, py = 1.20f + 0.53f * v, pz = (rz + 0.01f) * dz;
+        float f = 0.78f + 0.42f * hrand(i, 23);
+        colk(c[0] * f, c[1] * f, c[2] * f, k);
+        glVertex3f(px, py, pz);
+        glVertex3f(px - len, py - len * 0.45f, pz * 1.02f);
+    }
+    glEnd();
+    glEnable(GL_LIGHTING);
+    glPopMatrix();
+}
+
+void drawFowlMarkings(int kind, int coat, const Walk &w, bool sitting) {
+    static const float feather[4][3] = {{0.62f, 0.34f, 0.14f}, {0.74f, 0.30f, 0.06f}, {0.98f, 0.82f, 0.25f}, {0.88f, 0.84f, 0.76f}};
+    const float *c = feather[(kind == 0 && coat) ? 3 : kind];
+    float k = nightDim();
+    float peck = 0.0f;
+    if (!sitting && !w.moving) { float s = sinf(timeVal * 9.0f + coat * 2.0f + kind); peck = w.rest * (s > 0 ? s : 0); }
+    float bobz = w.moving ? 0.06f * sinf(w.step * 2.0f) : 0.0f;
+    float hy = sitting ? 0.76f : 0.90f - 0.72f * peck;
+    float hz = sitting ? 0.24f : 0.34f + 0.20f * peck + bobz;
+
+    glPushMatrix();
+    glTranslatef(0, sitting ? -0.24f : 0.0f, 0);
+    if (kind != 2) {                                       // neck feathers (golden on the rooster)
+        if (kind == 1) glColor3f(0.95f, 0.60f, 0.08f); else glColor3f(c[0] * 0.80f, c[1] * 0.80f, c[2] * 0.80f);
+        for (int i = 0; i < 3; i++) {
+            float f = 0.25f + 0.22f * i;
+            blob(0, 0.56f + (hy - 0.56f) * f, 0.20f + (hz - 0.20f) * f - 0.01f, 0.12f - 0.012f * i, 0.07f, 0.11f - 0.010f * i);
+        }
+    }
+    glPushMatrix();
+    glTranslatef(0, 0.50f, 0);
+    glRotatef(-12.0f + 28.0f * peck, 1, 0, 0);
+    glDisable(GL_LIGHTING);
+    glLineWidth(1.0f);
+    glBegin(GL_LINES);
+    int n = (kind == 2) ? 40 : 90;
+    for (int i = 0; i < n; i++) {
+        float th = hrand(i, 31 + kind) * 2.0f * BUSH_PI;
+        float v = hrand(i, 32 + kind + coat) * 1.7f - 0.7f;
+        float hh = sqrtf(1.0f - v * v);
+        float px = 0.245f * cosf(th) * hh, py = 0.235f * v, pz = 0.345f * sinf(th) * hh;
+        float f = 0.70f + 0.60f * hrand(i, 33);
+        if (kind == 1 && (i % 3 == 0)) colk(0.10f, 0.30f, 0.18f, k);
+        else if (kind == 1) colk(0.60f * f, 0.17f * f, 0.04f * f, k);
+        else colk(c[0] * f, c[1] * f, c[2] * f, k);
+        glVertex3f(px, py, pz);
+        glVertex3f(px, py - 0.05f, pz - 0.08f);
+    }
+    glEnd();
+    glEnable(GL_LIGHTING);
+    glPopMatrix();
+    glPopMatrix();
+}
+
+// ============================================================================
+//  6. REAL BIRDS: shalik (myna), bok (egret), kak (crow) with jointed flapping wings
+// ============================================================================
+static void birdWing(int side, float L1, float L2, float ch1, float ch2, float th1, float th2,
+                     const float *cIn, const float *cOut, const float *cTip, float k) {
+    float sx = side * 0.10f, sy = 0.07f, sz = 0.12f;
+    float ex = sx + side * cosf(th1) * L1, ey = sy + sinf(th1) * L1, ez = sz - 0.08f * L1;
+    float tx = ex + side * cosf(th2) * L2, ty = ey + sinf(th2) * L2, tz = ez - 0.30f * L2;
+    glBegin(GL_QUADS);                                           // inner wing
+    colk(cIn[0], cIn[1], cIn[2], k);
+    glVertex3f(sx, sy, sz); glVertex3f(ex, ey, ez);
+    colk(cIn[0] * 0.82f, cIn[1] * 0.82f, cIn[2] * 0.82f, k);
+    glVertex3f(ex, ey, ez - ch2); glVertex3f(sx, sy, sz - ch1);
+    glEnd();
+    glBegin(GL_QUADS);                                           // outer wing
+    colk(cOut[0], cOut[1], cOut[2], k);
+    glVertex3f(ex, ey, ez); glVertex3f(tx, ty, tz);
+    colk(cOut[0] * 0.82f, cOut[1] * 0.82f, cOut[2] * 0.82f, k);
+    glVertex3f(tx, ty, tz - ch2 * 0.5f); glVertex3f(ex, ey, ez - ch2);
+    glEnd();
+    glBegin(GL_TRIANGLES);                                       // feather tips
+    colk(cTip[0], cTip[1], cTip[2], k);
+    for (int f = 0; f < 4; f++) {
+        float a0 = f / 4.0f, a1 = (f + 1) / 4.0f;
+        float zA = ez - ch2, zB = tz - ch2 * 0.5f;
+        float x0 = ex + (tx - ex) * a0, y0 = ey + (ty - ey) * a0, z0 = zA + (zB - zA) * a0;
+        float x1 = ex + (tx - ex) * a1, y1 = ey + (ty - ey) * a1, z1 = zA + (zB - zA) * a1;
+        glVertex3f(x0, y0, z0); glVertex3f(x1, y1, z1);
+        glVertex3f((x0 + x1) * 0.5f, (y0 + y1) * 0.5f - 0.03f, (z0 + z1) * 0.5f - ch2 * 0.75f);
+    }
+    glEnd();
+}
+
+static void drawBirdNew(int sp, float x, float y, float z, float heading, float roll,
+                        float ph, float amp, float scale) {
+    float k = nightDim();
+    float th1 = amp * sinf(ph), th2 = amp * 1.25f * sinf(ph - 0.9f);
+    glPushMatrix();
+    glTranslatef(x, y, z);
+    glRotatef(heading, 0, 1, 0);
+    glRotatef(roll, 0, 0, 1);
+    glScalef(scale, scale, scale);
+
+    if (sp == 0) {                                   // shalik (myna): brown, black head, yellow beak, white wing patch
+        static const float wi[3] = {0.42f, 0.28f, 0.17f}, wo[3] = {0.30f, 0.20f, 0.13f}, wt[3] = {0.92f, 0.90f, 0.85f};
+        colk(0.45f, 0.30f, 0.18f, k); blob(0, 0, 0, 0.20f, 0.19f, 0.38f);
+        colk(0.70f, 0.58f, 0.44f, k); blob(0, -0.07f, 0.05f, 0.16f, 0.11f, 0.30f);
+        colk(0.10f, 0.08f, 0.07f, k); blob(0, 0.10f, 0.40f, 0.14f, 0.14f, 0.15f);
+        colk(0.98f, 0.85f, 0.12f, k); blob(-0.10f, 0.11f, 0.47f, 0.03f, 0.03f, 0.02f); blob(0.10f, 0.11f, 0.47f, 0.03f, 0.03f, 0.02f);
+        colk(0.98f, 0.76f, 0.10f, k); drawLimb(0, 0.07f, 0.52f, 0, 0.05f, 0.74f, 0.045f, 0.012f);
+        glBegin(GL_TRIANGLES);
+        colk(0.22f, 0.15f, 0.10f, k); glVertex3f(-0.12f, 0, -0.30f); glVertex3f(0.12f, 0, -0.30f);
+        colk(0.15f, 0.10f, 0.07f, k); glVertex3f(0, -0.02f, -0.85f);
+        glEnd();
+        colk(0.98f, 0.76f, 0.10f, k);
+        drawLimb(-0.06f, -0.15f, 0.0f, -0.07f, -0.22f, -0.20f, 0.018f, 0.012f);
+        drawLimb( 0.06f, -0.15f, 0.0f,  0.07f, -0.22f, -0.20f, 0.018f, 0.012f);
+        birdWing(-1, 0.55f, 0.65f, 0.40f, 0.30f, th1, th2, wi, wo, wt, k);
+        birdWing( 1, 0.55f, 0.65f, 0.40f, 0.30f, th1, th2, wi, wo, wt, k);
+    } else if (sp == 1) {                            // bok (egret): white, S-shaped neck, long yellow bill, trailing legs
+        static const float wi[3] = {0.97f, 0.97f, 0.95f}, wo[3] = {0.93f, 0.93f, 0.92f}, wt[3] = {0.82f, 0.82f, 0.82f};
+        colk(0.97f, 0.97f, 0.95f, k); blob(0, 0, 0, 0.17f, 0.16f, 0.50f);
+        colk(0.87f, 0.87f, 0.86f, k); blob(0, -0.06f, 0.0f, 0.14f, 0.09f, 0.42f);
+        colk(0.96f, 0.96f, 0.94f, k);
+        drawLimb(0, 0.05f, 0.42f, 0, 0.22f, 0.56f, 0.07f, 0.055f);
+        drawLimb(0, 0.22f, 0.56f, 0, 0.12f, 0.70f, 0.055f, 0.05f);
+        drawLimb(0, 0.12f, 0.70f, 0, 0.19f, 0.86f, 0.05f, 0.045f);
+        blob(0, 0.20f, 0.90f, 0.06f, 0.06f, 0.10f);
+        colk(1.0f, 0.78f, 0.12f, k); drawLimb(0, 0.19f, 0.96f, 0, 0.17f, 1.34f, 0.032f, 0.008f);
+        colk(0.10f, 0.10f, 0.10f, k);
+        drawLimb(-0.05f, -0.10f, -0.30f, -0.05f, -0.16f, -1.15f, 0.020f, 0.012f);
+        drawLimb( 0.05f, -0.10f, -0.30f,  0.05f, -0.16f, -1.15f, 0.020f, 0.012f);
+        birdWing(-1, 0.90f, 1.10f, 0.55f, 0.42f, th1, th2, wi, wo, wt, k);
+        birdWing( 1, 0.90f, 1.10f, 0.55f, 0.42f, th1, th2, wi, wo, wt, k);
+        glBegin(GL_TRIANGLES);
+        colk(0.95f, 0.95f, 0.93f, k); glVertex3f(-0.07f, 0, -0.45f); glVertex3f(0.07f, 0, -0.45f); glVertex3f(0, -0.02f, -0.75f);
+        glEnd();
+    } else {                                         // kak (crow): dark body, grey neck and belly, thick beak
+        static const float wi[3] = {0.16f, 0.16f, 0.20f}, wo[3] = {0.08f, 0.08f, 0.11f}, wt[3] = {0.05f, 0.05f, 0.07f};
+        colk(0.10f, 0.10f, 0.12f, k); blob(0, 0, 0, 0.21f, 0.20f, 0.43f);
+        colk(0.30f, 0.30f, 0.32f, k); blob(0, -0.07f, 0.05f, 0.17f, 0.11f, 0.32f);
+        colk(0.42f, 0.42f, 0.44f, k); blob(0, 0.10f, 0.34f, 0.17f, 0.16f, 0.14f);
+        colk(0.11f, 0.11f, 0.13f, k); blob(0, 0.12f, 0.48f, 0.14f, 0.14f, 0.16f);
+        colk(0.05f, 0.05f, 0.06f, k); drawLimb(0, 0.09f, 0.60f, 0, 0.06f, 0.84f, 0.065f, 0.015f);
+        glBegin(GL_TRIANGLES);
+        colk(0.08f, 0.08f, 0.10f, k); glVertex3f(-0.14f, 0, -0.35f); glVertex3f(0.14f, 0, -0.35f);
+        colk(0.04f, 0.04f, 0.06f, k); glVertex3f(0, -0.02f, -0.95f);
+        glEnd();
+        colk(0.08f, 0.08f, 0.08f, k);
+        drawLimb(-0.07f, -0.17f, 0.0f, -0.08f, -0.25f, -0.22f, 0.02f, 0.012f);
+        drawLimb( 0.07f, -0.17f, 0.0f,  0.08f, -0.25f, -0.22f, 0.02f, 0.012f);
+        birdWing(-1, 0.65f, 0.80f, 0.46f, 0.36f, th1, th2, wi, wo, wt, k);
+        birdWing( 1, 0.65f, 0.80f, 0.46f, 0.36f, th1, th2, wi, wo, wt, k);
+    }
+    glPopMatrix();
+}
+
+static void birdPos(int i, float tv, float &x, float &y, float &z) {
+    int sp = i % 3;
+    if (sp == 1) {                                   // egrets glide along the river
+        float dir = (i % 2 == 0) ? 1.0f : -1.0f;
+        float s = fmodf(tv * 3.2f + i * 41.0f, 240.0f);
+        z = dir * (-120.0f + s);
+        x = 46.0f + 7.0f * sinf(s * 0.045f + i) + (i % 4) * 4.0f;
+        y = 9.0f + 2.5f * sinf(s * 0.07f + i * 2.0f);
+    } else {                                         // myna and crows circle over the village
+        float spd = (sp == 0) ? 0.50f : 0.38f;
+        float t = tv * spd + i * 1.9f;
+        float cx = -18.0f + 28.0f * sinf(i * 1.7f), cz = -10.0f + 40.0f * cosf(i * 2.3f);
+        float rx = (sp == 0) ? 16.0f : 28.0f, rz = (sp == 0) ? 14.0f : 22.0f;
+        x = cx + rx * cosf(t) + 4.0f * sinf(t * 2.7f);
+        z = cz + rz * sinf(t);
+        y = ((sp == 0) ? 10.0f : 17.0f) + 1.5f * sinf(t * 1.9f + i);
+    }
+}
+
+void drawBirdsNew() {
+    if (isNight()) return;
+    glDisable(GL_LIGHTING);
+    for (int i = 0; i < 12; i++) {
+        int sp = i % 3;
+        float x, y, z, x2, y2, z2, x3, y3, z3;
+        birdPos(i, timeVal, x, y, z);
+        birdPos(i, timeVal + 0.04f, x2, y2, z2);
+        birdPos(i, timeVal + 0.12f, x3, y3, z3);
+        float h1 = atan2f(x2 - x, z2 - z) / DEG;
+        float h2 = atan2f(x3 - x2, z3 - z2) / DEG;
+        float dh = fmodf(h2 - h1 + 540.0f, 360.0f) - 180.0f;
+        float roll = fmaxf(-28.0f, fminf(28.0f, -dh * 6.0f));
+        float hz = (sp == 0) ? 5.0f : ((sp == 1) ? 2.0f : 3.5f);
+        float ph = timeVal * 4.0f * BUSH_PI * hz + i * 1.3f;
+        float amp = (sp == 0) ? 0.75f : 0.62f;
+        if (sp == 1) {                               // egrets glide with wings held out
+            float g = sinf(timeVal * 0.8f + i);
+            float gl = fmaxf(0.0f, fminf(1.0f, (g - 0.3f) / 0.3f));
+            amp = 0.62f * (1.0f - gl) + 0.06f;
+        }
+        float scale = (sp == 0) ? 0.9f : 1.1f;
+        drawBirdNew(sp, x, y, z, h1, roll, ph, amp, scale);
+    }
+    glEnable(GL_LIGHTING);
+}
+
+// ---- Bangla sign letters (generated) ----
+#define SIGN_VEG_W 139
+#define SIGN_VEG_H 28
+#define SIGN_VEG_N 268
+static const short SIGN_VEG_RUNS[268][3] = {{34,2,6},{33,3,9},{32,4,3},{39,4,4},{31,5,2},{42,5,3},{31,6,1},{43,6,3},{31,7,1},{45,7,1},{31,8,2},{96,8,2},{119,8,2},{3,9,63},{79,9,16},{96,9,22},{119,9,18},{3,10,63},{78,10,59},{4,11,4},{15,11,2},{26,11,2},{32,11,2},{42,11,3},{62,11,2},{77,11,2},{84,11,1},{95,11,3},{109,11,2},{118,11,3},{133,11,2},{7,12,2},{15,12,2},{23,12,5},{32,12,2},{41,12,2},{44,12,3},{59,12,5},{76,12,2},{84,12,1},{96,12,2},{108,12,5},{119,12,2},{133,12,2},{8,13,2},{11,13,3},{15,13,2},{22,13,4},{27,13,1},{32,13,2},{37,13,2},{40,13,2},{45,13,7},{58,13,4},{63,13,1},{75,13,2},{84,13,1},{96,13,2},{105,13,10},{119,13,2},{127,13,4},{133,13,2},{9,14,5},{15,14,2},{20,14,4},{27,14,1},{32,14,2},{37,14,2},{40,14,2},{46,14,7},{56,14,4},{63,14,1},{75,14,2},{84,14,1},{89,14,5},{96,14,2},{103,14,5},{109,14,2},{113,14,3},{119,14,2},{126,14,6},{133,14,2},{9,15,3},{13,15,4},{19,15,3},{27,15,1},{32,15,2},{37,15,2},{40,15,2},{51,15,1},{55,15,3},{63,15,1},{75,15,1},{84,15,1},{88,15,3},{92,15,2},{96,15,2},{102,15,3},{109,15,2},{114,15,2},{119,15,2},{125,15,3},{130,15,5},{9,16,2},{14,16,3},{19,16,3},{27,16,1},{32,16,2},{37,16,2},{40,16,2},{45,16,2},{50,16,2},{55,16,3},{63,16,1},{74,16,2},{84,16,1},{86,16,3},{92,16,1},{96,16,2},{101,16,3},{109,16,2},{115,16,1},{119,16,2},{125,16,2},{131,16,4},{4,17,2},{9,17,1},{15,17,2},{20,17,4},{27,17,1},{32,17,2},{37,17,2},{41,17,7},{50,17,2},{56,17,4},{63,17,1},{74,17,2},{84,17,4},{91,17,2},{96,17,2},{101,17,4},{109,17,2},{115,17,2},{119,17,2},{124,17,2},{132,17,3},{5,18,2},{8,18,2},{15,18,2},{23,18,2},{27,18,1},{32,18,2},{38,18,2},{42,18,3},{46,18,2},{50,18,2},{59,18,2},{63,18,1},{74,18,2},{84,18,3},{91,18,2},{96,18,2},{104,18,3},{109,18,2},{115,18,1},{119,18,2},{124,18,2},{133,18,2},{5,19,4},{15,19,2},{24,19,2},{27,19,1},{32,19,2},{38,19,2},{47,19,1},{50,19,1},{60,19,2},{63,19,1},{74,19,2},{84,19,2},{91,19,2},{96,19,2},{106,19,2},{109,19,2},{112,19,4},{119,19,2},{124,19,2},{133,19,2},{6,20,3},{15,20,2},{25,20,3},{32,20,2},{39,20,2},{46,20,2},{50,20,1},{61,20,3},{74,20,2},{85,20,1},{91,20,2},{96,20,2},{107,20,4},{113,20,2},{119,20,2},{125,20,2},{133,20,2},{15,21,2},{26,21,2},{32,21,2},{39,21,3},{45,21,3},{50,21,1},{62,21,2},{74,21,2},{91,21,2},{96,21,2},{108,21,3},{119,21,2},{133,21,2},{15,22,2},{27,22,1},{32,22,2},{40,22,7},{50,22,1},{56,22,2},{63,22,1},{75,22,2},{91,22,2},{96,22,2},{108,22,3},{119,22,2},{133,22,2},{15,23,2},{27,23,1},{32,23,2},{42,23,4},{50,23,2},{55,23,4},{63,23,1},{75,23,2},{80,23,1},{91,23,2},{96,23,2},{109,23,2},{119,23,2},{133,23,2},{15,24,2},{27,24,1},{32,24,2},{50,24,2},{56,24,2},{63,24,1},{76,24,5},{92,24,1},{96,24,2},{109,24,2},{119,24,2},{133,24,2},{15,25,2},{27,25,1},{32,25,2},{51,25,1},{63,25,1},{77,25,3},{92,25,1},{96,25,2},{109,25,2},{119,25,2},{133,25,2}};
+#define SIGN_FISH_W 132
+#define SIGN_FISH_H 25
+#define SIGN_FISH_N 242
+static const short SIGN_FISH_RUNS[242][3] = {{19,2,2},{90,2,2},{112,2,2},{3,3,15},{19,3,40},{72,3,17},{90,3,21},{112,3,18},{3,4,56},{71,4,59},{4,5,4},{14,5,1},{18,5,3},{28,5,3},{33,5,2},{55,5,2},{70,5,2},{77,5,1},{89,5,3},{102,5,2},{111,5,3},{126,5,2},{6,6,3},{14,6,1},{19,6,2},{27,6,2},{33,6,4},{52,6,5},{69,6,2},{77,6,1},{90,6,2},{101,6,5},{112,6,2},{126,6,2},{8,7,2},{14,7,1},{19,7,2},{26,7,2},{33,7,2},{36,7,6},{51,7,4},{56,7,1},{68,7,2},{77,7,1},{90,7,2},{98,7,10},{112,7,2},{120,7,4},{126,7,2},{9,8,2},{14,8,1},{19,8,2},{25,8,2},{33,8,2},{39,8,5},{49,8,4},{56,8,1},{68,8,2},{77,8,1},{82,8,5},{90,8,2},{96,8,5},{102,8,2},{106,8,3},{112,8,2},{119,8,6},{126,8,2},{7,9,5},{14,9,1},{19,9,2},{25,9,2},{33,9,2},{38,9,2},{42,9,2},{48,9,3},{56,9,1},{68,9,1},{77,9,1},{81,9,3},{85,9,2},{90,9,2},{95,9,3},{102,9,2},{107,9,2},{112,9,2},{118,9,3},{123,9,5},{6,10,2},{11,10,2},{14,10,1},{19,10,2},{24,10,2},{33,10,2},{38,10,2},{43,10,1},{48,10,3},{56,10,1},{67,10,2},{77,10,1},{79,10,3},{85,10,1},{90,10,2},{94,10,3},{102,10,2},{108,10,1},{112,10,2},{118,10,2},{124,10,4},{5,11,2},{12,11,3},{19,11,2},{24,11,2},{33,11,2},{37,11,2},{43,11,1},{49,11,4},{56,11,1},{67,11,2},{77,11,4},{84,11,2},{90,11,2},{94,11,4},{102,11,2},{108,11,2},{112,11,2},{117,11,2},{125,11,3},{5,12,1},{12,12,3},{19,12,2},{24,12,2},{34,12,5},{42,12,2},{52,12,2},{56,12,1},{67,12,2},{77,12,3},{84,12,2},{90,12,2},{97,12,3},{102,12,2},{108,12,1},{112,12,2},{117,12,2},{126,12,2},{5,13,1},{13,13,2},{19,13,2},{24,13,2},{34,13,3},{41,13,2},{53,13,2},{56,13,1},{67,13,2},{77,13,2},{84,13,2},{90,13,2},{99,13,2},{102,13,2},{105,13,4},{112,13,2},{117,13,2},{126,13,2},{5,14,2},{14,14,1},{19,14,2},{24,14,2},{39,14,4},{54,14,3},{67,14,2},{78,14,1},{84,14,2},{90,14,2},{100,14,4},{106,14,2},{112,14,2},{118,14,2},{126,14,2},{5,15,2},{14,15,1},{19,15,2},{24,15,2},{34,15,7},{55,15,2},{67,15,2},{84,15,2},{90,15,2},{101,15,3},{112,15,2},{126,15,2},{6,16,3},{14,16,1},{19,16,2},{25,16,2},{34,16,6},{49,16,2},{56,16,1},{68,16,2},{84,16,2},{90,16,2},{101,16,3},{112,16,2},{126,16,2},{14,17,1},{19,17,2},{25,17,3},{30,17,1},{38,17,4},{48,17,4},{56,17,1},{68,17,2},{73,17,1},{84,17,2},{90,17,2},{102,17,2},{112,17,2},{126,17,2},{14,18,1},{19,18,2},{26,18,5},{40,18,4},{49,18,2},{56,18,1},{69,18,5},{85,18,1},{90,18,2},{102,18,2},{112,18,2},{126,18,2},{14,19,1},{19,19,2},{27,19,3},{42,19,3},{56,19,1},{70,19,3},{85,19,1},{90,19,2},{102,19,2},{112,19,2},{126,19,2},{43,20,3},{45,21,1}};
+#define SIGN_FRUIT_W 130
+#define SIGN_FRUIT_H 22
+#define SIGN_FRUIT_N 228
+static const short SIGN_FRUIT_RUNS[228][3] = {{87,2,2},{110,2,2},{3,3,54},{70,3,16},{87,3,22},{110,3,18},{3,4,54},{69,4,59},{5,5,3},{13,5,3},{26,5,3},{42,5,2},{53,5,2},{68,5,2},{75,5,1},{86,5,3},{100,5,2},{109,5,3},{124,5,2},{7,6,2},{13,6,5},{25,6,2},{33,6,3},{39,6,2},{42,6,2},{50,6,5},{67,6,2},{75,6,1},{87,6,2},{99,6,5},{110,6,2},{124,6,2},{8,7,2},{13,7,1},{16,7,3},{24,7,2},{32,7,12},{49,7,4},{54,7,1},{66,7,2},{75,7,1},{87,7,2},{96,7,10},{110,7,2},{118,7,4},{124,7,2},{8,8,2},{13,8,1},{17,8,2},{23,8,2},{31,8,3},{36,8,3},{41,8,3},{47,8,4},{54,8,1},{66,8,2},{75,8,1},{80,8,5},{87,8,2},{94,8,5},{100,8,2},{104,8,3},{110,8,2},{117,8,6},{124,8,2},{7,9,2},{13,9,1},{18,9,2},{23,9,2},{31,9,2},{37,9,2},{41,9,3},{46,9,3},{54,9,1},{66,9,1},{75,9,1},{79,9,3},{83,9,2},{87,9,2},{93,9,3},{100,9,2},{105,9,2},{110,9,2},{116,9,3},{121,9,5},{6,10,2},{13,10,1},{18,10,2},{22,10,2},{31,10,2},{42,10,2},{46,10,3},{54,10,1},{65,10,2},{75,10,1},{77,10,3},{83,10,1},{87,10,2},{92,10,3},{100,10,2},{106,10,1},{110,10,2},{116,10,2},{122,10,4},{5,11,2},{13,11,1},{18,11,2},{22,11,2},{31,11,2},{42,11,2},{47,11,4},{54,11,1},{65,11,2},{75,11,4},{82,11,2},{87,11,2},{92,11,4},{100,11,2},{106,11,2},{110,11,2},{115,11,2},{123,11,3},{5,12,3},{13,12,1},{16,12,3},{22,12,2},{31,12,2},{42,12,2},{50,12,2},{54,12,1},{65,12,2},{75,12,3},{82,12,2},{87,12,2},{95,12,3},{100,12,2},{106,12,1},{110,12,2},{115,12,2},{124,12,2},{6,13,4},{13,13,1},{16,13,3},{22,13,2},{32,13,2},{42,13,2},{51,13,2},{54,13,1},{65,13,2},{75,13,2},{82,13,2},{87,13,2},{97,13,2},{100,13,2},{103,13,4},{110,13,2},{115,13,2},{124,13,2},{8,14,3},{13,14,1},{22,14,2},{33,14,2},{42,14,2},{52,14,3},{65,14,2},{76,14,1},{82,14,2},{87,14,2},{98,14,4},{104,14,2},{110,14,2},{116,14,2},{124,14,2},{10,15,4},{22,15,2},{42,15,2},{53,15,2},{65,15,2},{82,15,2},{87,15,2},{99,15,3},{110,15,2},{124,15,2},{11,16,3},{23,16,2},{42,16,2},{47,16,2},{54,16,1},{66,16,2},{82,16,2},{87,16,2},{99,16,3},{110,16,2},{124,16,2},{12,17,2},{23,17,3},{28,17,1},{42,17,2},{46,17,4},{54,17,1},{66,17,2},{71,17,1},{82,17,2},{87,17,2},{100,17,2},{110,17,2},{124,17,2},{13,18,1},{24,18,5},{42,18,2},{47,18,2},{54,18,1},{67,18,5},{83,18,1},{87,18,2},{100,18,2},{110,18,2},{124,18,2},{13,19,1},{25,19,3},{42,19,2},{54,19,1},{68,19,3},{83,19,1},{87,19,2},{100,19,2},{110,19,2},{124,19,2}};
+#define SIGN_RICE_W 99
+#define SIGN_RICE_H 23
+#define SIGN_RICE_N 174
+static const short SIGN_RICE_RUNS[174][3] = {{72,2,2},{17,3,2},{72,3,2},{92,3,2},{3,4,13},{17,4,20},{46,4,18},{68,4,2},{72,4,19},{92,4,4},{3,5,34},{46,5,19},{67,5,4},{72,5,24},{5,6,2},{16,6,3},{33,6,2},{47,6,4},{57,6,1},{63,6,2},{66,6,2},{70,6,4},{87,6,2},{91,6,3},{5,7,2},{17,7,2},{24,7,3},{30,7,2},{33,7,2},{49,7,3},{57,7,1},{64,7,3},{71,7,3},{78,7,3},{84,7,2},{87,7,2},{92,7,2},{5,8,3},{17,8,2},{23,8,12},{51,8,2},{57,8,1},{65,8,2},{71,8,3},{77,8,12},{92,8,2},{5,9,4},{17,9,2},{22,9,3},{27,9,3},{32,9,3},{52,9,2},{57,9,1},{65,9,2},{72,9,2},{76,9,3},{81,9,3},{86,9,3},{92,9,2},{5,10,2},{8,10,5},{17,10,2},{22,10,2},{28,10,2},{32,10,3},{50,10,5},{57,10,1},{64,10,4},{72,10,2},{76,10,2},{82,10,2},{86,10,3},{92,10,2},{5,11,2},{10,11,4},{17,11,2},{22,11,2},{33,11,2},{49,11,2},{54,11,2},{57,11,1},{62,11,8},{72,11,2},{76,11,2},{87,11,2},{92,11,2},{5,12,2},{13,12,1},{17,12,2},{22,12,2},{33,12,2},{37,12,8},{48,12,2},{55,12,3},{62,12,3},{67,12,3},{72,12,2},{76,12,2},{87,12,2},{92,12,2},{5,13,2},{13,13,1},{17,13,2},{22,13,2},{33,13,2},{37,13,8},{48,13,1},{55,13,3},{72,13,2},{76,13,2},{87,13,2},{92,13,2},{5,14,2},{12,14,2},{17,14,2},{23,14,2},{33,14,2},{48,14,1},{56,14,2},{72,14,2},{77,14,2},{87,14,2},{92,14,2},{5,15,2},{11,15,3},{17,15,2},{24,15,2},{33,15,2},{48,15,2},{57,15,1},{72,15,2},{78,15,2},{87,15,2},{92,15,2},{5,16,2},{11,16,2},{17,16,2},{33,16,2},{48,16,2},{57,16,1},{72,16,2},{87,16,2},{92,16,2},{5,17,2},{10,17,2},{17,17,2},{33,17,2},{49,17,3},{57,17,1},{72,17,2},{87,17,2},{92,17,2},{5,18,2},{8,18,3},{17,18,2},{33,18,2},{57,18,1},{72,18,2},{87,18,2},{92,18,2},{5,19,5},{17,19,2},{33,19,2},{57,19,1},{72,19,2},{87,19,2},{92,19,2},{6,20,3},{17,20,2},{33,20,2},{57,20,1},{72,20,2},{87,20,2},{92,20,2}};
+#define SIGN_POT_W 115
+#define SIGN_POT_H 30
+#define SIGN_POT_N 233
+static const short SIGN_POT_RUNS[233][3] = {{26,2,6},{79,2,6},{13,3,1},{16,3,2},{19,3,2},{25,3,9},{78,3,9},{13,4,8},{24,4,3},{31,4,4},{77,4,3},{84,4,4},{14,5,6},{23,5,2},{34,5,3},{76,5,2},{87,5,3},{15,6,4},{23,6,1},{35,6,3},{76,6,1},{88,6,3},{23,7,1},{37,7,1},{66,7,1},{76,7,1},{90,7,1},{19,8,2},{23,8,2},{66,8,1},{71,8,2},{76,8,2},{3,9,15},{19,9,26},{58,9,4},{66,9,4},{71,9,42},{3,10,42},{56,10,8},{66,10,47},{8,11,4},{18,11,3},{24,11,2},{35,11,1},{55,11,4},{62,11,3},{66,11,1},{70,11,3},{77,11,2},{89,11,4},{109,11,2},{6,12,7},{19,12,2},{24,12,2},{29,12,2},{35,12,1},{55,12,2},{63,12,4},{71,12,2},{77,12,2},{88,12,6},{100,12,3},{106,12,2},{109,12,2},{6,13,2},{11,13,3},{19,13,2},{24,13,2},{29,13,2},{35,13,1},{55,13,4},{62,13,5},{71,13,2},{77,13,2},{83,13,1},{87,13,2},{92,13,3},{99,13,12},{5,14,2},{12,14,2},{19,14,2},{24,14,2},{30,14,1},{35,14,1},{40,14,1},{58,14,2},{61,14,2},{65,14,2},{71,14,2},{77,14,2},{83,14,1},{87,14,2},{93,14,2},{98,14,3},{103,14,3},{108,14,3},{5,15,2},{13,15,1},{19,15,2},{24,15,2},{30,15,2},{35,15,1},{39,15,3},{58,15,4},{65,15,2},{71,15,2},{77,15,2},{83,15,2},{87,15,2},{94,15,2},{98,15,2},{104,15,2},{108,15,3},{6,16,1},{13,16,1},{19,16,2},{24,16,2},{30,16,2},{35,16,1},{38,16,2},{41,16,2},{58,16,3},{66,16,1},{71,16,2},{77,16,2},{83,16,2},{94,16,2},{98,16,2},{109,16,2},{12,17,2},{19,17,2},{24,17,2},{30,17,2},{35,17,4},{41,17,2},{45,17,8},{58,17,2},{66,17,1},{71,17,2},{77,17,2},{83,17,2},{95,17,1},{98,17,2},{109,17,2},{11,18,3},{19,18,2},{24,18,2},{31,18,2},{35,18,3},{41,18,2},{45,18,8},{58,18,1},{66,18,1},{71,18,2},{77,18,2},{84,18,1},{95,18,1},{98,18,2},{109,18,2},{5,19,7},{19,19,2},{24,19,2},{31,19,2},{41,19,2},{66,19,1},{71,19,2},{77,19,2},{84,19,2},{94,19,2},{99,19,2},{109,19,2},{6,20,5},{19,20,2},{24,20,2},{32,20,2},{40,20,3},{66,20,1},{71,20,2},{77,20,2},{84,20,2},{94,20,2},{100,20,2},{109,20,2},{8,21,3},{19,21,2},{24,21,2},{32,21,3},{39,21,3},{66,21,1},{71,21,2},{77,21,2},{85,21,2},{93,21,2},{109,21,2},{10,22,3},{19,22,2},{24,22,2},{33,22,8},{66,22,1},{71,22,2},{77,22,2},{85,22,3},{92,22,3},{109,22,2},{12,23,2},{19,23,2},{24,23,2},{35,23,5},{66,23,1},{71,23,2},{77,23,2},{86,23,8},{109,23,2},{13,24,2},{19,24,2},{24,24,2},{66,24,1},{71,24,2},{77,24,2},{88,24,5},{109,24,2},{14,25,2},{19,25,2},{24,25,2},{31,25,3},{66,25,1},{71,25,2},{77,25,2},{109,25,2},{15,26,2},{31,26,3},{16,27,1},{31,27,3}};
+#define SIGN_TEA_W 128
+#define SIGN_TEA_H 22
+#define SIGN_TEA_N 239
+static const short SIGN_TEA_RUNS[239][3] = {{17,2,2},{85,2,2},{108,2,2},{3,3,13},{17,3,38},{68,3,16},{85,3,22},{108,3,18},{3,4,52},{67,4,59},{5,5,2},{16,5,3},{26,5,3},{33,5,2},{40,5,1},{51,5,2},{66,5,2},{73,5,1},{84,5,3},{98,5,2},{107,5,3},{122,5,2},{5,6,2},{17,6,2},{25,6,2},{34,6,3},{40,6,1},{48,6,5},{65,6,2},{73,6,1},{85,6,2},{97,6,5},{108,6,2},{122,6,2},{5,7,3},{17,7,2},{24,7,2},{35,7,2},{40,7,1},{47,7,4},{52,7,1},{64,7,2},{73,7,1},{85,7,2},{94,7,10},{108,7,2},{116,7,4},{122,7,2},{5,8,4},{17,8,2},{23,8,2},{35,8,2},{40,8,1},{45,8,4},{52,8,1},{64,8,2},{73,8,1},{78,8,5},{85,8,2},{92,8,5},{98,8,2},{102,8,3},{108,8,2},{115,8,6},{122,8,2},{5,9,2},{8,9,5},{17,9,2},{23,9,2},{33,9,3},{40,9,1},{44,9,3},{52,9,1},{64,9,1},{73,9,1},{77,9,3},{81,9,2},{85,9,2},{91,9,3},{98,9,2},{103,9,2},{108,9,2},{114,9,3},{119,9,5},{5,10,2},{10,10,4},{17,10,2},{22,10,2},{32,10,3},{40,10,1},{44,10,3},{52,10,1},{63,10,2},{73,10,1},{75,10,3},{81,10,1},{85,10,2},{90,10,3},{98,10,2},{104,10,1},{108,10,2},{114,10,2},{120,10,4},{5,11,2},{13,11,1},{17,11,2},{22,11,2},{31,11,3},{40,11,1},{45,11,4},{52,11,1},{63,11,2},{73,11,4},{80,11,2},{85,11,2},{90,11,4},{98,11,2},{104,11,2},{108,11,2},{113,11,2},{121,11,3},{5,12,2},{13,12,1},{17,12,2},{22,12,2},{32,12,4},{40,12,1},{48,12,2},{52,12,1},{63,12,2},{73,12,3},{80,12,2},{85,12,2},{93,12,3},{98,12,2},{104,12,1},{108,12,2},{113,12,2},{122,12,2},{5,13,2},{12,13,2},{17,13,2},{22,13,2},{34,13,4},{40,13,1},{49,13,2},{52,13,1},{63,13,2},{73,13,2},{80,13,2},{85,13,2},{95,13,2},{98,13,2},{101,13,4},{108,13,2},{113,13,2},{122,13,2},{5,14,2},{11,14,3},{17,14,2},{22,14,2},{36,14,3},{40,14,1},{50,14,3},{63,14,2},{74,14,1},{80,14,2},{85,14,2},{96,14,4},{102,14,2},{108,14,2},{114,14,2},{122,14,2},{5,15,2},{11,15,2},{17,15,2},{22,15,2},{38,15,3},{51,15,2},{63,15,2},{80,15,2},{85,15,2},{97,15,3},{108,15,2},{122,15,2},{5,16,2},{10,16,2},{17,16,2},{23,16,2},{33,16,3},{39,16,2},{45,16,2},{52,16,1},{64,16,2},{80,16,2},{85,16,2},{97,16,3},{108,16,2},{122,16,2},{5,17,2},{8,17,3},{17,17,2},{23,17,3},{28,17,1},{33,17,3},{40,17,1},{44,17,4},{52,17,1},{64,17,2},{69,17,1},{80,17,2},{85,17,2},{98,17,2},{108,17,2},{122,17,2},{5,18,5},{17,18,2},{24,18,5},{33,18,3},{40,18,1},{45,18,2},{52,18,1},{65,18,5},{81,18,1},{85,18,2},{98,18,2},{108,18,2},{122,18,2},{6,19,3},{17,19,2},{25,19,3},{40,19,1},{52,19,1},{66,19,3},{81,19,1},{85,19,2},{98,19,2},{108,19,2},{122,19,2}};
+
+// ============================================================================
+//  7. FIREFLIES (jonaki pooka): only at night, blinking and drifting
+// ============================================================================
+void drawFireflies() {
+    if (!isNight() || isRaining || topView) return;
+    glDisable(GL_LIGHTING);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+    glEnable(GL_POINT_SMOOTH);
+    glDepthMask(GL_FALSE);
+    const int N = 170;
+    // zones: {xmin, xmax, zmin, zmax}
+    static const float zone[5][4] = {{-14, -8, -90, 90}, {8, 14, -90, 90}, {-48, -26, -40, 60}, {14, 34, 60, 92}, {10, 31, -10, 13}};
+    for (int pass = 0; pass < 2; pass++) {
+        glPointSize(pass == 0 ? 11.0f : 4.0f);
+        glBegin(GL_POINTS);
+        for (int i = 0; i < N; i++) {
+            const float *zn = zone[i % 5];
+            float bx = zn[0] + (zn[1] - zn[0]) * hrand(i, 1);
+            float bz = zn[2] + (zn[3] - zn[2]) * hrand(i, 2);
+            float ph = hrand(i, 3) * 6.28f;
+            float x = bx + 1.2f * sinf(timeVal * 1.3f + ph) + 0.6f * sinf(timeVal * 3.1f + ph * 2.0f);
+            float z = bz + 1.2f * cosf(timeVal * 1.1f + ph);
+            float y = 0.7f + 0.9f * hrand(i, 4) + 0.5f * sinf(timeVal * 1.7f + ph);
+            float dx = x - cameraX, dz = z - cameraZ;
+            if (dx * dx + dz * dz > 5500.0f) continue;              // too far away
+            float b = sinf(timeVal * (7.0f + 4.0f * hrand(i, 5)) + ph);
+            b = (b > 0.0f) ? b * b * b : 0.0f;
+            if (b < 0.02f) continue;
+            if (pass == 0) glColor4f(0.60f, 1.00f, 0.20f, 0.18f * b);
+            else           glColor4f(0.92f, 1.00f, 0.45f, b);
+            glVertex3f(x, y, z);
+        }
+        glEnd();
+    }
+    glPointSize(1.0f);
+    glDisable(GL_POINT_SMOOTH);
+    glDepthMask(GL_TRUE);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_LIGHTING);
+}
+
+// ============================================================================
+//  8. VILLAGE KIDS PLAYING (football, chasing game) on a dusty field,
+//     on the LEFT side - opposite the paddy field where the farmers work
+// ============================================================================
+static void kidBall(float x, float y, float z) {
+    glPushMatrix();
+    glTranslatef(x, y, z);
+    glRotatef(timeVal * 400.0f, 0.3f, 0.1f, 1.0f);
+    glColor3f(0.94f, 0.94f, 0.90f);
+    glutSolidSphere(0.2f, 12, 10);
+    glColor3f(0.08f, 0.08f, 0.08f);
+    static const float pp[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (int i = 0; i < 6; i++) {
+        glPushMatrix(); glTranslatef(pp[i][0] * 0.185f, pp[i][1] * 0.185f, pp[i][2] * 0.185f);
+        glutSolidSphere(0.075f, 6, 5); glPopMatrix();
+    }
+    glPopMatrix();
+}
+
+static void ballPos(float T, float &bx, float &bz) {
+    bx = -17.0f + 4.8f * sinf(T * 0.9f + 0.4f * sinf(T * 0.37f));
+    bz = -3.2f + 1.5f * sinf(T * 1.3f + 1.0f);
+}
+
+static void chasePos(int i, float T, float &x, float &z) {
+    if (i < 2) {                                      // figure-eight: kid 1 chases kid 0
+        float a = T * 0.8f - i * 0.55f;
+        x = -15.5f + 3.2f * sinf(a);
+        z = 1.9f + 1.8f * sinf(2.0f * a);
+    } else if (i < 4) {                               // two kids running round in a circle
+        float a = T * 1.2f + (i - 2) * BUSH_PI;
+        x = -23.0f + 1.8f * cosf(a);
+        z = 1.9f + 1.8f * sinf(a);
+    } else {                                          // two girls running round another circle
+        float a = -T * 1.0f + (i - 4) * BUSH_PI;
+        x = -11.5f + 1.5f * cosf(a);
+        z = 2.8f + 1.5f * sinf(a);
+    }
+}
+
+static void goalPost(float x, float z1, float z2) {
+    glColor3f(0.60f, 0.50f, 0.25f);
+    drawLimb(x, 0.07f, z1, x, 1.5f, z1, 0.06f, 0.05f);
+    drawLimb(x, 0.07f, z2, x, 1.5f, z2, 0.06f, 0.05f);
+    drawLimb(x, 1.5f, z1, x, 1.5f, z2, 0.05f, 0.05f);
+}
+
+void drawKidsPlay() {
+    float k = nightDim();
+    // dusty playing ground with an uneven edge
+    glDisable(GL_LIGHTING);
+    glBegin(GL_TRIANGLE_FAN);
+    glColor3f(0.64f * k, 0.52f * k, 0.32f * k);
+    glVertex3f(-17.5f, 0.075f, -1.2f);
+    glColor3f(0.50f * k, 0.43f * k, 0.25f * k);
+    for (int i = 0; i <= 48; i++) {
+        float a = i * 2.0f * BUSH_PI / 48.0f;
+        float e = 1.0f + 0.07f * sinf(3.0f * a) + 0.05f * sinf(7.0f * a + 1.0f);
+        glVertex3f(-17.5f + cosf(a) * 9.8f * e, 0.075f, -1.2f + sinf(a) * 6.2f * e);
+    }
+    glEnd();
+    glEnable(GL_LIGHTING);
+
+    goalPost(-24.6f, -4.4f, -2.0f);                  // bamboo goals
+    goalPost(-9.8f, -4.4f, -2.0f);
+
+    if (timeOfDay != 1) return;                      // Children play in the daytime
+
+    // football: the boys keep running after the ball
+    float T = timeVal * 1.6f;
+    float bx, bz;
+    ballPos(T, bx, bz);
+    kidBall(bx, 0.22f + 0.30f * fabsf(sinf(T * 5.0f)), bz);
+    static const float lag[6] = {0.40f, 0.90f, 1.40f, 1.90f, 2.50f, 3.10f};
+    static const float off[6][2] = {{1.0f, 0.6f}, {-1.2f, -0.6f}, {1.8f, -1.1f}, {-1.9f, 1.0f}, {0.4f, 1.7f}, {-0.5f, -1.8f}};
+    static const int col[6] = {1, 3, 0, 5, 2, 4};
+    for (int j = 0; j < 6; j++) {
+        float x1, z1, x2, z2;
+        ballPos(T - lag[j], x1, z1);
+        ballPos(T - lag[j] + 0.05f, x2, z2);
+        float head = atan2f(x2 - x1, z2 - z1) / DEG;
+        drawPersonAt(x1 + off[j][0], z1 + off[j][1], head, 3, col[j], POSE_RUN, timeVal * 34.0f + j * 1.9f);
+    }
+
+    // dhoura-dhouri (chasing game): boys in half pants and girls in frocks
+    static const int ctype[6] = {3, 4, 4, 3, 4, 4};
+    static const int ccol[6] = {2, 1, 3, 4, 0, 5};
+    float C = timeVal * 1.6f;
+    for (int i = 0; i < 6; i++) {
+        float x1, z1, x2, z2;
+        chasePos(i, C, x1, z1);
+        chasePos(i, C + 0.05f, x2, z2);
+        float head = atan2f(x2 - x1, z2 - z1) / DEG;
+        drawPersonAt(x1, z1, head, ctype[i], ccol[i], POSE_RUN, timeVal * 32.0f + i * 1.3f);
+    }
+
+    // goalkeepers and children watching from the edge
+    noUmbrella = true;                               // The two goalkeepers are playing
+    drawPersonAt(-23.7f, -3.2f, 90.0f, 3, 0);
+    drawPersonAt(-10.7f, -3.2f, -90.0f, 3, 4);
+    noUmbrella = false;
+    drawPersonAt(-20.5f, -8.0f, 20.0f, 4, 2);
+    drawPersonAt(-26.2f, 3.2f, 114.0f, 4, 3);
+    drawPersonAt(-17.5f, 4.6f, 180.0f, 3, 5);
+    drawPersonAt(-14.0f, -6.2f, -30.0f, 4, 1);
+}
+
+// ============================================================================
+//  9. BAZAR SHOP SIGNS written in Bangla (drawn as small rectangles)
+// ============================================================================
+static void drawRunSign(const short (*runs)[3], int n, int W, int H, float px, float cy, float cz, float u, float dir) {
+    float k = nightDim();
+    glColor3f(1.0f * k, 0.95f * k, 0.55f * k);
+    glBegin(GL_QUADS);
+    for (int i = 0; i < n; i++) {
+        float z1 = cz + dir * (runs[i][0] * u - W * u * 0.5f);
+        float z2 = z1 + dir * runs[i][2] * u;
+        float y1 = cy + (H * 0.5f - runs[i][1]) * u;
+        glVertex3f(px, y1, z1); glVertex3f(px, y1, z2);
+        glVertex3f(px, y1 - u, z2); glVertex3f(px, y1 - u, z1);
+    }
+    glEnd();
+}
+
+static void shopSign(const short (*runs)[3], int n, int W, int H, float x, float z) {
+    float k = nightDim();
+    float u = fminf(2.9f / W, 0.62f / H);
+    block(x - 2.52f, 2.58f, z, 0.10f, 0.86f, 3.5f, 0.09f, 0.32f, 0.16f);
+    glDisable(GL_LIGHTING);
+    drawRunSign(runs, n, W, H, x - 2.575f, 2.58f, z, u, 1.0f);
+    glColor3f(0.85f * k, 0.15f * k, 0.10f * k);
+    glLineWidth(2.0f);
+    glBegin(GL_LINE_LOOP);
+    glVertex3f(x - 2.575f, 2.96f, z - 1.70f); glVertex3f(x - 2.575f, 2.96f, z + 1.70f);
+    glVertex3f(x - 2.575f, 2.20f, z + 1.70f); glVertex3f(x - 2.575f, 2.20f, z - 1.70f);
+    glEnd();
+    glLineWidth(1.0f);
+    glEnable(GL_LIGHTING);
+}
+
+void drawShopSigns() {
+    shopSign(SIGN_VEG_RUNS,   SIGN_VEG_N,   SIGN_VEG_W,   SIGN_VEG_H,   17.0f, -64.5f);   // vegetables
+    shopSign(SIGN_FRUIT_RUNS, SIGN_FRUIT_N, SIGN_FRUIT_W, SIGN_FRUIT_H, 17.0f, -45.5f);   // fruit
+    shopSign(SIGN_FISH_RUNS,  SIGN_FISH_N,  SIGN_FISH_W,  SIGN_FISH_H,  28.0f, -63.0f);   // fish
+    shopSign(SIGN_RICE_RUNS,  SIGN_RICE_N,  SIGN_RICE_W,  SIGN_RICE_H,  28.0f, -55.0f);   // rice and spices
+    shopSign(SIGN_POT_RUNS,   SIGN_POT_N,   SIGN_POT_W,   SIGN_POT_H,   28.0f, -47.0f);   // clay pots
+    shopSign(SIGN_TEA_RUNS,   SIGN_TEA_N,   SIGN_TEA_W,   SIGN_TEA_H,   17.5f, -55.0f);   // tea stall
+}
+
+
+// Flat area made of small tiles, so that fog and lamp light look correct
+void drawFlat(float x1, float x2, float z1, float z2, float y) {
+    int nx = (int)ceilf((x2 - x1) / 8.0f), nz = (int)ceilf((z2 - z1) / 8.0f);
+    float dx = (x2 - x1) / nx, dz = (z2 - z1) / nz;
+    glNormal3f(0, 1, 0);
+    GLfloat black[] = {0.0f, 0.0f, 0.0f, 1.0f};
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, black);
+    glBegin(GL_QUADS);
+    for (int i = 0; i < nx; i++)
+        for (int j = 0; j < nz; j++) {
+            glVertex3f(x1 + i * dx, y, z1 + j * dz);       glVertex3f(x1 + (i + 1) * dx, y, z1 + j * dz);
+            glVertex3f(x1 + (i + 1) * dx, y, z1 + (j + 1) * dz); glVertex3f(x1 + i * dx, y, z1 + (j + 1) * dz);
+        }
+    glEnd();
+    setupLighting();        // Put the sun light back
+}
+
 // --- Main Display Function ---
 void display() {
     float skyR, skyG, skyB;
@@ -3091,10 +4057,7 @@ void display() {
     getGroundColor(gr, gg, gb);   // Grass color depends on the season
     glColor3f(gr, gg, gb);
     glNormal3f(0, 1, 0);   // Upward normal so the street lamps light the ground at night
-    glBegin(GL_QUADS);
-    glVertex3f(-320, 0, -320); glVertex3f(320, 0, -320);
-    glVertex3f(320, 0, 320); glVertex3f(-320, 0, 320);
-    glEnd();
+    drawFlat(-320, 320, -320, 320, 0.0f);
     // Winter special features: mustard field, dry grass and dew (winter only)
     if (season == 5)
     {
@@ -3104,10 +4067,7 @@ void display() {
     } 
     glColor3f(0.1f * nightDim(), 0.3f * nightDim(), 0.7f * nightDim());
     glNormal3f(0, 1, 0);
-    glBegin(GL_QUADS);
-    glVertex3f(34, 0.05f, -320); glVertex3f(100, 0.05f, -320);
-    glVertex3f(100, 0.05f, 320); glVertex3f(34, 0.05f, 320);
-    glEnd();
+    drawFlat(34, 100, -320, 320, 0.05f);
     drawMountainRange();
     drawRiverWaves();
 
@@ -3116,10 +4076,7 @@ void display() {
     else if (season == 5) { rr = 0.45f; rg = 0.36f; rb = 0.26f; }   // Dry in winter
     glColor3f(rr, rg, rb);
     glNormal3f(0, 1, 0);
-    glBegin(GL_QUADS);
-    glVertex3f(-5, 0.1f, -100); glVertex3f(5, 0.1f, -100);
-    glVertex3f(5, 0.1f, 100); glVertex3f(-5, 0.1f, 100);
-    glEnd();
+    drawFlat(-5, 5, -100, 100, 0.1f);
 
     drawPond(23.0f, 75.0f, 6.8f, 5.6f);
     drawBazar();
@@ -3195,6 +4152,8 @@ void display() {
     drawYardPeople();
 
     drawFarmAnimals();
+    drawKidsPlay();
+    drawPalmTrees();
 
     drawStreetLight(-8, -40);
     drawStreetLight(8, -5);
@@ -3236,14 +4195,8 @@ void display() {
 
     drawRoadPeople();   // Everyone walks on the road
 
-    glDisable(GL_LIGHTING);
-    float wingFlap = sin(timeVal * 3.0f) * 40.0f;
-    for (int i = 0; i < 5; i++) {
-        drawBird(5 + sin(timeVal * 0.4f + i*0.5f) * 30,
-                 15 + sin(timeVal * 0.8f + i) * 2,
-                 -30 + cos(timeVal * 0.4f + i*0.5f) * 30, wingFlap);
-    }
-    glEnable(GL_LIGHTING);
+    drawBirdsNew();
+    drawFireflies();
     drawRain();
     glutSwapBuffers();
 }
